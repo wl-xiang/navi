@@ -1,0 +1,13 @@
+import { useState, type FormEvent } from 'react'
+import { ArrowLeft, KeyRound, LogIn } from 'lucide-react'
+import { useQuery } from '@tanstack/react-query'
+import { api } from '../../lib/api'
+import type { PublicData, User } from '../../types'
+import { Button, Input, Field, Logo } from '../../components/ui'
+
+export function LoginPage({ onSuccess, onBack }: { onSuccess: (user: User) => void; onBack: () => void }) {
+  const { data } = useQuery({ queryKey: ['public'], queryFn: () => api.get<PublicData>('/api/public/links'), staleTime: 60000 })
+  const [username, setUsername] = useState('admin'), [password, setPassword] = useState(''), [error, setError] = useState(''), [loading, setLoading] = useState(false)
+  const submit = async (event: FormEvent) => { event.preventDefault(); setError(''); setLoading(true); try { onSuccess(await api.post<User>('/api/auth/login', { username, password })) } catch (error) { setError(error instanceof Error ? error.message : '登录失败') } finally { setLoading(false) } }
+  return <main className="login-page"><div className="login-card"><button className="back-link" onClick={onBack}><ArrowLeft size={16} /> 返回公开页</button><Logo title={data?.settings.site_title || 'Navi'} logo={data?.settings.site_logo} large /><p className="login-welcome">{data?.settings.welcome_text || '把常用的网站，放在一个地方。'}</p><form onSubmit={submit} className="form-grid"><Field label="用户名"><Input autoFocus autoComplete="username" value={username} onChange={e => setUsername(e.target.value)} required /></Field><Field label="密码"><Input type="password" autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} required /></Field>{error && <p className="danger-text" role="alert">{error}</p>}<Button type="submit" loading={loading}><LogIn size={17} /> 登录</Button></form><div className="login-hint"><KeyRound size={16} /><span>首次使用：admin / admin1234</span></div></div></main>
+}

@@ -1,0 +1,10 @@
+bin/
+data/
+web/node_modules/
+web/dist/
+internal/web/dist/index.html
+internal/web/dist/index.html.gz
+*.db
+*.db-wal
+*.db-shm
+.DS_Store

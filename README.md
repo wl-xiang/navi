@@ -1,2 +1,79 @@
 # navi
-A simple navi website.
+
+navi 是一个可离线使用的内网导航站。Go 进程同时提供 React 页面、JSON API 和 SQLite 存储，最终构建为单个可执行文件；页面不加载 CDN、网络字体或其他外部前端资源。
+
+## 快速开始
+
+要求：Go 1.27、Node.js 22+、npm。
+
+```sh
+make build
+./bin/navi-$(go env GOOS)-$(go env GOARCH)
+```
+
+Windows 当前平台产物为 `bin/navi-windows-amd64.exe`。启动后访问 `http://127.0.0.1:8080`，默认账号为 `admin` / `admin1234`。登录后可关闭默认密码提示，并建议在“设置 → 账号”中修改密码。
+
+仅供局域网访问时：
+
+```sh
+navi --remote --port 8080 --data-dir ./data
+```
+
+不加 `--remote` 时只监听 `127.0.0.1`。数据默认写入 `./data/navi.db`，上传文件保存在 `./data/files/`。首次初始化会添加百度、微软Bing Search、Google Search 三张私有样例卡片，不访问互联网，也不会重复插入。
+
+## 功能
+
+- 多用户、管理员用户管理、argon2id 密码、7 天自动续期会话；右上角账号菜单可直达用户、网站和备份管理。
+- 两级分组、组成员只读共享、共享卡片收藏、隐藏共享分组。
+- 私有 / 分组可见 / 公开三种范围，公开页无需登录。
+- 详细 / 简洁 / 图标三种卡片视图，搜索、可见范围与失效筛选。
+- 卡片和分组拖拽排序、跨组移动、键盘拖拽、批量选择与操作、右键菜单。
+- 后台抓取标题和图标、标题首字、域名首字母、64 个离线 SVG 内置图标、自定义上传和图标地址。
+- 点击统计、常用和最近添加、手动失效检测。
+- 回收站 30 天保留与恢复、删除撤销。
+- 浏览器书签 HTML / JSON 导入导出、整站 ZIP 备份与恢复。
+- 深浅色与跟随系统、5 套强调色、自定义背景、8–24px 全局圆角实时预览；网站名称、说明、欢迎文字、Logo 和 SVG favicon 均可配置，浏览器标签默认显示“Navi - 离线优先的团队导航”。
+- 拖入网址快速添加，以及“添加到 navi”书签代码。
+
+## 开发
+
+```sh
+make deps       # 安装依赖
+make dev        # Go :8080 + Vite :5173
+make test       # Go 与 Vitest
+make lint       # go vet、gofmt、TypeScript
+make build      # 只构建当前 GOOS/GOARCH
+make build-all  # linux/arm64、linux/amd64、windows/amd64
+```
+
+前端使用 Vite 单文件插件生成 `web/dist/index.html`，复制到 `internal/web/dist/` 并生成 gzip，再由 `go:embed` 内嵌。单独编译 Go 且尚未构建前端时，程序显示构建提示页。
+
+备用用户命令：
+
+```sh
+navi user add <用户名> --data-dir ./data
+navi user passwd <用户名> --data-dir ./data
+navi version
+```
+
+## 配置
+
+| 命令行 | 环境变量 | 默认值 | 用途 |
+| --- | --- | --- | --- |
+| `--remote` | `NAVI_REMOTE` | `false` | 监听所有网卡 |
+| `--port` | `NAVI_PORT` | `8080` | HTTP 端口 |
+| `--data-dir` | `NAVI_DATA_DIR` | `./data` | 数据目录 |
+| — | `NAVI_SESSION_HOURS` | `168` | 会话小时数 |
+| — | `NAVI_ICON_FETCH` | `true` | 自动抓取标题与图标 |
+| — | `NAVI_ADMIN_PASSWORD` | `admin1234` | 仅首次初始化管理员 |
+| — | `NAVI_LOG_LEVEL` | `info` | 日志级别 |
+
+## 数据安全
+
+- 仅允许 HTTP/HTTPS 卡片网址；SVG 上传会删除脚本、事件和外部引用，并只通过图片响应提供。
+- 会话 Cookie 使用 `HttpOnly`、`SameSite=Lax`，数据库只保存令牌 SHA-256。
+- 写接口校验同源 `Origin`；连续 5 次登录失败锁定用户名 5 分钟。
+- 整站恢复仅管理员可操作，必须再次输入密码；恢复前的数据目录会保留为带时间戳的副本。
+- 自动抓取和失效检测是仅有的外部网络请求来源；内网用途下允许访问内网地址，但自动抓取仅允许 80/443 端口。
+
+详细产品和接口约定见 [`docs/design`](docs/design)。

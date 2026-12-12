@@ -1,0 +1,15 @@
+import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode, TextareaHTMLAttributes, SelectHTMLAttributes } from 'react'
+import * as Dialog from '@radix-ui/react-dialog'
+import { ChevronDown, LoaderCircle, X } from 'lucide-react'
+import { cn } from '../lib/utils'
+
+export function Button({ className, variant = 'primary', size = 'md', loading, children, ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: 'primary' | 'secondary' | 'ghost' | 'danger'; size?: 'sm' | 'md' | 'icon'; loading?: boolean }) { return <button className={cn('button', `button-${variant}`, `button-${size}`, className)} {...props} disabled={loading || props.disabled}>{loading && <LoaderCircle className="spin" size={16} />}{children}</button> }
+export function Input(props: InputHTMLAttributes<HTMLInputElement>) { return <input className="input" {...props} /> }
+export function Textarea(props: TextareaHTMLAttributes<HTMLTextAreaElement>) { return <textarea className="input textarea" {...props} /> }
+export function Select({ children, className, style, ...props }: SelectHTMLAttributes<HTMLSelectElement>) { return <span className="select-shell" style={style}><select className={cn('input select', className)} {...props}>{children}</select><ChevronDown size={15} aria-hidden="true" /></span> }
+export function Field({ label, hint, children }: { label: ReactNode; hint?: string; children: ReactNode }) { return <label className="field"><span className="field-label">{label}</span>{children}{hint && <small>{hint}</small>}</label> }
+export function Badge({ children, tone = 'default' }: { children: ReactNode; tone?: 'default' | 'warning' | 'success' }) { return <span className={`badge badge-${tone}`}>{children}</span> }
+export function Modal({ open, onOpenChange, title, description, children, wide = false }: { open: boolean; onOpenChange: (open: boolean) => void; title: string; description?: string; children: ReactNode; wide?: boolean }) { return <Dialog.Root open={open} onOpenChange={onOpenChange}><Dialog.Portal><Dialog.Overlay className="modal-overlay" /><Dialog.Content className={cn('modal', wide && 'modal-wide')}><div className="modal-heading"><div><Dialog.Title>{title}</Dialog.Title>{description && <Dialog.Description>{description}</Dialog.Description>}</div><Dialog.Close className="icon-button" aria-label="关闭"><X size={18} /></Dialog.Close></div>{children}</Dialog.Content></Dialog.Portal></Dialog.Root> }
+export function EmptyState({ icon, title, description, action }: { icon?: ReactNode; title: string; description: string; action?: ReactNode }) { return <div className="empty-state">{icon}<h3>{title}</h3><p>{description}</p>{action}</div> }
+export function Spinner({ label = '正在加载' }: { label?: string }) { return <div className="loading"><LoaderCircle className="spin" /> <span>{label}</span></div> }
+export function Logo({ title, logo, large = false }: { title: string; logo?: string; large?: boolean }) { return <div className={cn('brand', large && 'brand-large')}>{logo ? <img src={`/files/${logo}`} alt="" /> : <span className="brand-mark">N</span>}<strong>{title}</strong></div> }
