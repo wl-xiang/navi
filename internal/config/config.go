@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 )
@@ -26,8 +27,30 @@ func env(key, fallback string) string {
 	return fallback
 }
 
+// defaultDataDir 返回可执行文件同级的 data 目录，避免数据目录随启动时的工作目录漂移。
+// go run 的临时可执行文件位于系统临时目录，此时退回工作目录，防止数据写进临时目录。
+func defaultDataDir() string {
+	exe, err := os.Executable()
+	if err != nil {
+		return "data"
+	}
+	dir := filepath.Dir(exe)
+	if withinDir(dir, os.TempDir()) {
+		return "data"
+	}
+	return filepath.Join(dir, "data")
+}
+
+func withinDir(path, parent string) bool {
+	rel, err := filepath.Rel(parent, path)
+	if err != nil {
+		return false
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator))
+}
+
 func Parse(args []string, output io.Writer) (Config, error) {
-	cfg := Config{Port: 8080, DataDir: "./data", SessionHours: 168, IconFetch: true, AdminPassword: "admin1234", LogLevel: "info"}
+	cfg := Config{Port: 8080, DataDir: defaultDataDir(), SessionHours: 168, IconFetch: true, AdminPassword: "admin1234", LogLevel: "info"}
 	cfg.DataDir = env("NAVI_DATA_DIR", cfg.DataDir)
 	cfg.AdminPassword = env("NAVI_ADMIN_PASSWORD", cfg.AdminPassword)
 	cfg.LogLevel = env("NAVI_LOG_LEVEL", cfg.LogLevel)

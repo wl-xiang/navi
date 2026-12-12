@@ -16,10 +16,10 @@ Windows 当前平台产物为 `bin/navi-windows-amd64.exe`。启动后访问 `ht
 仅供局域网访问时：
 
 ```sh
-navi --remote --port 8080 --data-dir ./data
+navi --remote --port 8080
 ```
 
-不加 `--remote` 时只监听 `127.0.0.1`。数据默认写入 `./data/navi.db`，上传文件保存在 `./data/files/`。首次初始化会添加百度、微软Bing Search、Google Search 三张私有样例卡片，不访问互联网，也不会重复插入。
+不加 `--remote` 时只监听 `127.0.0.1`。数据目录默认为可执行文件同级的 `data/`（`data/navi.db`，上传文件在 `data/files/`），与启动时的工作目录无关；需要改变位置时用 `--data-dir` 或 `NAVI_DATA_DIR` 指定。首次初始化会添加百度、微软Bing Search、Google Search 三张私有样例卡片，不访问互联网，也不会重复插入。
 
 ## 功能
 
@@ -51,10 +51,12 @@ make build-all  # linux/arm64、linux/amd64、windows/amd64
 备用用户命令：
 
 ```sh
-navi user add <用户名> --data-dir ./data
-navi user passwd <用户名> --data-dir ./data
+navi user add <用户名>
+navi user passwd <用户名>
 navi version
 ```
+
+`user` 子命令与主程序使用同一默认数据目录；若启动时用了 `--data-dir`，这里也要带上同样的参数。
 
 ## 配置
 
@@ -62,7 +64,7 @@ navi version
 | --- | --- | --- | --- |
 | `--remote` | `NAVI_REMOTE` | `false` | 监听所有网卡 |
 | `--port` | `NAVI_PORT` | `8080` | HTTP 端口 |
-| `--data-dir` | `NAVI_DATA_DIR` | `./data` | 数据目录 |
+| `--data-dir` | `NAVI_DATA_DIR` | 可执行文件同级的 `data/` | 数据目录 |
 | — | `NAVI_SESSION_HOURS` | `168` | 会话小时数 |
 | — | `NAVI_ICON_FETCH` | `true` | 自动抓取标题与图标 |
 | — | `NAVI_ADMIN_PASSWORD` | `admin1234` | 仅首次初始化管理员 |

@@ -133,7 +133,10 @@ func prepareFrontend(source, dist string) error {
 	return gzipFile(target)
 }
 func cleanArtifacts() error {
-	for _, path := range []string{"bin", filepath.Join("web", "dist"), filepath.Join("web", "node_modules", ".vite")} {
+	if err := cleanBin(); err != nil {
+		return err
+	}
+	for _, path := range []string{filepath.Join("web", "dist"), filepath.Join("web", "node_modules", ".vite")} {
 		if err := os.RemoveAll(path); err != nil {
 			return err
 		}
@@ -144,6 +147,36 @@ func cleanArtifacts() error {
 		}
 	}
 	return nil
+}
+
+// cleanBin 只清理构建产物；数据目录默认位于可执行文件同级，可能落在 bin 下，必须保留。
+func cleanBin() error {
+	entries, err := os.ReadDir("bin")
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	for _, entry := range entries {
+		path := filepath.Join("bin", entry.Name())
+		if entry.IsDir() && isDataDir(path) {
+			continue
+		}
+		if err = os.RemoveAll(path); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func isDataDir(path string) bool {
+	for _, name := range []string{"navi.db", "navi.db-wal", "navi.db-shm"} {
+		if _, err := os.Stat(filepath.Join(path, name)); err == nil {
+			return true
+		}
+	}
+	return false
 }
 func userCommand(args []string) error {
 	if len(args) < 2 {
