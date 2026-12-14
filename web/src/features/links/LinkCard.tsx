@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties, type MouseEvent } from 'react'
+import { useRef, useState, type CSSProperties, type MouseEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { useSortable } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
@@ -7,7 +7,8 @@ import type { CardView, Group, Link, Visibility } from '../../types'
 import { api } from '../../lib/api'
 import { formatDate, iconCharacter, letterColor } from '../../lib/links'
 import { useUI } from '../theme/UIProvider'
-import { Badge, Select } from '../../components/ui'
+import { Badge } from '../../components/ui'
+import { Dropdown, DropdownContent, DropdownItem, DropdownRadioGroup, DropdownRadioItem, DropdownSeparator, DropdownSub, DropdownSubContent, DropdownSubTrigger, DropdownTrigger } from '../../components/dropdown'
 
 export function LinkIcon({ link }: { link: Link }) {
   const fromTitle = link.icon_source === 'title'
@@ -19,18 +20,29 @@ const visibilityName = { private: '私有', grouped: '分组可见', public: '�
 type Props = { link: Link; view: CardView; groups: Group[]; shared?: boolean; selected?: boolean; selectionMode?: boolean; draggable?: boolean; isDragging?: boolean; overlay?: boolean; dragAttributes?: Record<string, unknown>; dragListeners?: Record<string, unknown>; dragRef?: (node: HTMLElement | null) => void; style?: CSSProperties; onSelect: () => void; onEdit: () => void; onDelete: () => void; onPatch: (patch: { group_id?: number; visibility?: Visibility }) => void; onSaveShared?: (groupID: number) => void }
 export function LinkCard({ link, view, groups, shared, selected, selectionMode, draggable, isDragging, overlay, dragAttributes, dragListeners, dragRef, style, onSelect, onEdit, onDelete, onPatch, onSaveShared }: Props) {
   const { toast } = useUI()
-  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
-  const menuRef = useRef<HTMLDivElement>(null)
-  const menuButtonRef = useRef<HTMLButtonElement>(null)
+  const [point, setPoint] = useState<{ x: number; y: number } | null>(null)
+  const [contextOpen, setContextOpen] = useState(false)
   const pressTimer = useRef<number>(0)
-  useEffect(() => { if (!menu) return; const close = (event: PointerEvent) => { if (!menuRef.current?.contains(event.target as Node)) setMenu(null) }; const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') { setMenu(null); menuButtonRef.current?.focus() } }; window.addEventListener('pointerdown', close); window.addEventListener('keydown', escape); return () => { window.removeEventListener('pointerdown', close); window.removeEventListener('keydown', escape) } }, [menu])
   const open = (url = link.url) => { window.open(url, '_blank', 'noopener,noreferrer'); void api.post(`/api/links/${link.id}/visit`).catch(() => undefined) }
-  const copy = async () => { try { await navigator.clipboard.writeText(link.url); toast('已复制完整网址'); setMenu(null) } catch { toast('复制失败，请手动复制', 'error') } }
+  const copy = async () => { try { await navigator.clipboard.writeText(link.url); toast('已复制完整网址') } catch { toast('复制失败，请手动复制', 'error') } }
   const click = (event: MouseEvent) => { if (selectionMode || event.ctrlKey || event.metaKey) { event.preventDefault(); onSelect() } else open() }
-  const context = (event: MouseEvent) => { event.preventDefault(); const height = Math.min(340, innerHeight * .7); setMenu({ x: Math.max(8, Math.min(event.clientX, innerWidth - 240)), y: Math.max(8, Math.min(event.clientY, innerHeight - height - 8)) }) }
-  const openMenu = (event: MouseEvent<HTMLButtonElement>) => { event.preventDefault(); event.stopPropagation(); const rect = event.currentTarget.getBoundingClientRect(); const height = Math.min(340, innerHeight * .7); const y = rect.bottom + height + 14 <= innerHeight ? rect.bottom + 6 : Math.max(8, Math.min(rect.top - height - 6, innerHeight - height - 8)); setMenu({ x: Math.max(8, Math.min(rect.right - 230, innerWidth - 240)), y }) }
+  const context = (event: MouseEvent) => { event.preventDefault(); setPoint({ x: event.clientX, y: event.clientY }); setContextOpen(true) }
+  const longPress = () => { setPoint({ x: 12, y: 120 }); setContextOpen(true) }
   const dragButton = draggable && <button type="button" className={`icon-button drag-handle ${view === 'icon' ? 'icon-drag-handle' : ''}`} aria-label={`拖动 ${link.title}`} {...dragAttributes} {...dragListeners}><GripVertical size={16} /></button>
-  return <article ref={dragRef} style={style} className={`link-card ${view} ${selected ? 'selected' : ''} ${draggable ? 'draggable' : ''} ${isDragging ? 'dragging' : ''} ${overlay ? 'drag-overlay-card' : ''}`} data-link-id={link.id} onContextMenu={context} onTouchStart={event => { if ((event.target as HTMLElement).closest('.drag-handle')) return; pressTimer.current = window.setTimeout(() => setMenu({ x: 12, y: 120 }), 600) }} onTouchEnd={() => clearTimeout(pressTimer.current)} onTouchMove={() => clearTimeout(pressTimer.current)}>
+  const menuItems = <>
+    <DropdownItem icon={<SquareArrowOutUpRight size={14} />} onSelect={() => open()}>打开</DropdownItem>
+    {link.alt_url && <DropdownItem icon={<ExternalLink size={14} />} onSelect={() => open(link.alt_url)}>打开备用网址</DropdownItem>}
+    {shared ? <><DropdownSeparator /><DropdownSub><DropdownSubTrigger icon={<Save size={14} />}>收藏到我的导航</DropdownSubTrigger><DropdownSubContent><DropdownRadioGroup value="" onValueChange={value => onSaveShared?.(Number(value))}>{groups.map(group => <DropdownRadioItem key={group.id} value={String(group.id)}>{group.name}</DropdownRadioItem>)}</DropdownRadioGroup></DropdownSubContent></DropdownSub></> : <>
+      <DropdownItem icon={<Pencil size={14} />} onSelect={() => onEdit()}>编辑</DropdownItem>
+      <DropdownItem icon={<Copy size={14} />} onSelect={() => void copy()}>复制网址</DropdownItem>
+      <DropdownSeparator />
+      <DropdownSub><DropdownSubTrigger icon={<FolderInput size={14} />}>移动到分组</DropdownSubTrigger><DropdownSubContent><DropdownRadioGroup value="" onValueChange={value => onPatch({ group_id: Number(value) })}>{groups.filter(group => group.id !== link.group_id).length === 0 ? <DropdownItem disabled>没有其他分组</DropdownItem> : groups.filter(group => group.id !== link.group_id).map(group => <DropdownRadioItem key={group.id} value={String(group.id)}>{group.name}</DropdownRadioItem>)}</DropdownRadioGroup></DropdownSubContent></DropdownSub>
+      <DropdownSub><DropdownSubTrigger icon={<Eye size={14} />}>可见范围</DropdownSubTrigger><DropdownSubContent><DropdownRadioGroup value={link.visibility} onValueChange={value => onPatch({ visibility: value as Visibility })}><DropdownRadioItem value="private">私有</DropdownRadioItem><DropdownRadioItem value="grouped" disabled={groups.find(group => group.id === link.group_id)?.name === '未分组'}>分组可见</DropdownRadioItem><DropdownRadioItem value="public">公开</DropdownRadioItem></DropdownRadioGroup></DropdownSubContent></DropdownSub>
+      <DropdownSeparator />
+      <DropdownItem className="danger" icon={<Trash2 size={14} />} onSelect={() => onDelete()}>删除</DropdownItem>
+    </>}
+  </>
+  return <article ref={dragRef} style={style} className={`link-card ${view} ${selected ? 'selected' : ''} ${draggable ? 'draggable' : ''} ${isDragging ? 'dragging' : ''} ${overlay ? 'drag-overlay-card' : ''}`} data-link-id={link.id} onContextMenu={context} onTouchStart={event => { if ((event.target as HTMLElement).closest('.drag-handle')) return; pressTimer.current = window.setTimeout(longPress, 600) }} onTouchEnd={() => clearTimeout(pressTimer.current)} onTouchMove={() => clearTimeout(pressTimer.current)}>
     {selectionMode && <input className="selection-check" type="checkbox" checked={selected} onChange={onSelect} aria-label={`选择 ${link.title}`} onClick={event => event.stopPropagation()} />}
     {view === 'icon' && dragButton}
     <button type="button" className="card-main" onClick={click} title={view === 'icon' ? `${link.url}${link.remark ? `\n${link.remark}` : ''}` : undefined}>
@@ -38,17 +50,11 @@ export function LinkCard({ link, view, groups, shared, selected, selectionMode, 
       {view !== 'icon' && <span className="full-url">{link.url}</span>}
       {view === 'detail' && <><span className="source-tags"><Badge><Globe2 size={11} />顶级网址 {link.origin}</Badge><Badge><Network size={11} />域名 {link.domain}</Badge><Badge><Network size={11} />端口 {link.port}</Badge></span>{link.remark && <span className="remark">{link.remark}</span>}</>}
     </button>
-    {view !== 'icon' && <div className="card-actions">{dragButton}{shared ? <button type="button" className="icon-button" aria-label="收藏到我的导航" onClick={openMenu}><Save size={16} /></button> : <button type="button" className="icon-button" aria-label="编辑" onClick={onEdit}><Pencil size={16} /></button>}<button type="button" className="icon-button" aria-label="复制网址" onClick={() => void copy()}><Copy size={16} /></button>{!shared && <button type="button" className="icon-button" aria-label="删除" onClick={onDelete}><Trash2 size={16} /></button>}<span className="spacer" />{link.click_count > 0 && <small>{link.click_count} 次打开</small>}<button ref={menuButtonRef} type="button" className="icon-button" aria-label={`更多操作：${link.title}`} aria-expanded={!!menu} onClick={openMenu}><MoreHorizontal size={16} /></button></div>}
-    {menu && createPortal(<div ref={menuRef} className="context-menu card-context-menu" style={{ left: menu.x, top: menu.y }} role="menu" aria-label={`${link.title} 操作`} onPointerDown={event => event.stopPropagation()} onClick={event => event.stopPropagation()}>
-      <button type="button" role="menuitem" onClick={() => { open(); setMenu(null) }}><SquareArrowOutUpRight size={14} />打开</button>
-      {link.alt_url && <button type="button" role="menuitem" onClick={() => { open(link.alt_url); setMenu(null) }}><ExternalLink size={14} />打开备用网址</button>}
-      {shared ? <><hr /><label className="menu-select"><span><Save size={14} />收藏到我的导航</span><Select value="" onChange={event => { if (event.target.value) onSaveShared?.(Number(event.target.value)); setMenu(null) }}><option value="">选择我的分组</option>{groups.map(group => <option key={group.id} value={group.id}>{group.name}</option>)}</Select></label></> : <>
-        <button type="button" role="menuitem" onClick={() => { onEdit(); setMenu(null) }}><Pencil size={14} />编辑</button><button type="button" role="menuitem" onClick={() => void copy()}><Copy size={14} />复制网址</button><hr />
-        <label className="menu-select"><span><FolderInput size={14} />移动到分组</span><Select value="" onChange={event => { if (event.target.value) onPatch({ group_id: Number(event.target.value) }); setMenu(null) }}><option value="">选择分组</option>{groups.filter(group => group.id !== link.group_id).map(group => <option key={group.id} value={group.id}>{group.name}</option>)}</Select></label>
-        <label className="menu-select"><span><Eye size={14} />可见范围</span><Select value={link.visibility} onChange={event => { onPatch({ visibility: event.target.value as Visibility }); setMenu(null) }}><option value="private">私有</option><option value="grouped" disabled={groups.find(group => group.id === link.group_id)?.name === '未分组'}>分组可见</option><option value="public">公开</option></Select></label><hr />
-        <button type="button" role="menuitem" className="danger-text" onClick={() => { onDelete(); setMenu(null) }}><Trash2 size={14} />删除</button>
-      </>}
-    </div>, document.body)}
+    {view !== 'icon' && <div className="card-actions">{dragButton}{shared ? <Dropdown><DropdownTrigger asChild><button type="button" className="icon-button" aria-label="收藏到我的导航"><Save size={16} /></button></DropdownTrigger><DropdownContent align="end">{menuItems}</DropdownContent></Dropdown> : <button type="button" className="icon-button" aria-label="编辑" onClick={onEdit}><Pencil size={16} /></button>}<button type="button" className="icon-button" aria-label="复制网址" onClick={() => void copy()}><Copy size={16} /></button>{!shared && <button type="button" className="icon-button" aria-label="删除" onClick={onDelete}><Trash2 size={16} /></button>}<span className="spacer" />{link.click_count > 0 && <small>{link.click_count} 次打开</small>}<Dropdown><DropdownTrigger asChild><button type="button" className="icon-button" aria-label={`更多操作：${link.title}`}><MoreHorizontal size={16} /></button></DropdownTrigger><DropdownContent align="end">{menuItems}</DropdownContent></Dropdown></div>}
+    <Dropdown open={contextOpen} onOpenChange={next => { setContextOpen(next); if (!next) setPoint(null) }}>
+      {point && createPortal(<DropdownTrigger asChild><button type="button" className="dropdown-anchor" style={{ left: point.x, top: point.y }} tabIndex={-1} aria-hidden="true" /></DropdownTrigger>, document.body)}
+      <DropdownContent side="bottom" align="start" sideOffset={0} collisionPadding={8}>{menuItems}</DropdownContent>
+    </Dropdown>
   </article>
 }
 
