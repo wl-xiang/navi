@@ -8,3 +8,5 @@ internal/web/dist/index.html.gz
 *.db-wal
 *.db-shm
 .DS_Store
+.worktrees
+.openidea
