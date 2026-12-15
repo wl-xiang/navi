@@ -1,0 +1,203 @@
+name: build
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "目标平台，all 表示全部平台"
+        required: false
+        default: all
+        type: choice
+        options:
+          - all
+          - linux/arm64
+          - linux/amd64
+          - windows/amd64
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GO_VERSION: "1.27"
+  NODE_VERSION: "22"
+
+jobs:
+  plan:
+    name: plan
+    runs-on: ubuntu-latest
+    outputs:
+      targets: ${{ steps.plan.outputs.targets }}
+      docker_platforms: ${{ steps.plan.outputs.docker_platforms }}
+    steps:
+      - name: 解析目标平台
+        id: plan
+        env:
+          REQUESTED: ${{ inputs.target }}
+        run: |
+          set -euo pipefail
+          requested="${REQUESTED:-all}"
+          case "$requested" in
+            all)
+              targets="linux/arm64 linux/amd64 windows/amd64"
+              ;;
+            linux/arm64|linux/amd64|windows/amd64)
+              targets="$requested"
+              ;;
+            *)
+              echo "::error::未知的目标平台 $requested"
+              exit 1
+              ;;
+          esac
+          docker_platforms=""
+          for target in $targets; do
+            case "$target" in
+              linux/*) docker_platforms="${docker_platforms:+${docker_platforms},}${target}" ;;
+            esac
+          done
+          echo "targets=$targets" >> "$GITHUB_OUTPUT"
+          echo "docker_platforms=$docker_platforms" >> "$GITHUB_OUTPUT"
+          echo "构建目标：$targets"
+          if [ -n "$docker_platforms" ]; then
+            echo "镜像平台：$docker_platforms"
+          fi
+
+  build:
+    name: build binaries
+    needs: plan
+    runs-on: ubuntu-latest
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: 安装 Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+
+      - name: 安装 Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: 安装依赖
+        run: make deps
+
+      - name: 构建前端
+        run: make frontend
+
+      - name: 编译可执行文件
+        env:
+          TARGETS: ${{ needs.plan.outputs.targets }}
+        run: |
+          set -euo pipefail
+          for target in $TARGETS; do
+            echo "构建 $target"
+            make "$target"
+          done
+          ls -l bin/
+
+      - name: 静态检查
+        run: make lint
+
+      - name: 单元测试
+        run: |
+          make test-go
+          make test-web
+
+      - name: 上传构建产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: navi-binaries
+          path: bin/navi-*
+          if-no-files-found: error
+          retention-days: 14
+
+  docker:
+    name: docker image
+    needs: plan
+    if: needs.plan.outputs.docker_platforms != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 准备 QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: 准备 Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: 登录 GHCR
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: 构建镜像
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: ${{ needs.plan.outputs.docker_platforms }}
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: |
+            ghcr.io/${{ github.repository }}:${{ github.ref_name }}
+            ${{ github.ref == 'refs/heads/main' && format('ghcr.io/{0}:latest', github.repository) || '' }}
+          build-args: |
+            VERSION=${{ github.ref_name }}
+            COMMIT=${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  release:
+    name: publish release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 下载构建产物
+        uses: actions/download-artifact@v4
+        with:
+          name: navi-binaries
+          path: bin
+
+      - name: 生成校验和
+        run: |
+          cd bin
+          sha256sum navi-* > sha256sums.txt
+          cat sha256sums.txt
+
+      - name: 发布 Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" bin/* --clobber
+          else
+            gh release create "$TAG" bin/* --generate-notes --title "$TAG"
+          fi
