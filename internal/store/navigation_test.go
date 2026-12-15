@@ -1,0 +1,240 @@
+package store
+
+import (
+	"context"
+	"encoding/json"
+	"testing"
+)
+
+func testStore(t *testing.T) (*Store, int64) {
+	t.Helper()
+	ctx := context.Background()
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	if err = s.EnsureDefaultAdmin(ctx, "admin1234"); err != nil {
+		t.Fatal(err)
+	}
+	user, err := s.UserByName(ctx, "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s, user.ID
+}
+
+// TestRenameKeepsGroupOrder 重命名顶层分组不应改变排序位置。
+func TestRenameKeepsGroupOrder(t *testing.T) {
+	ctx := context.Background()
+	s, userID := testStore(t)
+	first, err := s.CreateGroup(ctx, userID, "工具", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := s.CreateGroup(ctx, userID, "文档", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := s.groupOwned(ctx, first.ID, userID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	renamed := "常用工具"
+	if _, err = s.UpdateGroup(ctx, userID, first.ID, GroupPatch{Name: &renamed}); err != nil {
+		t.Fatal(err)
+	}
+	after, err := s.groupOwned(ctx, first.ID, userID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.SortKey != before.SortKey {
+		t.Fatalf("重命名改变了排序：%d -> %d", before.SortKey, after.SortKey)
+	}
+	if after.ParentID != before.ParentID {
+		t.Fatalf("重命名改变了上级分组：%d -> %d", before.ParentID, after.ParentID)
+	}
+	other, err := s.groupOwned(ctx, second.ID, userID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if other.SortKey <= after.SortKey {
+		t.Fatalf("分组顺序异常：%d %d", after.SortKey, other.SortKey)
+	}
+}
+
+// TestSharedSubGroupVisibility 子分组卡片沿用顶层分组成员，收藏与访问统计都应通过。
+func TestSharedSubGroupVisibility(t *testing.T) {
+	ctx := context.Background()
+	s, ownerID := testStore(t)
+	member, err := s.CreateUser(ctx, "member", "成员", "member1234")
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent, err := s.CreateGroup(ctx, ownerID, "共享组", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	child, err := s.CreateGroup(ctx, ownerID, "子组", parent.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.ReplaceMembers(ctx, ownerID, parent.ID, []int64{member.ID}); err != nil {
+		t.Fatal(err)
+	}
+	link, _, err := s.CreateLink(ctx, ownerID, LinkInput{GroupID: child.ID, Title: "子组卡片", URL: "https://child.example.com", Visibility: "grouped", IconSource: "letter"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	shared, err := s.sharedLinks(ctx, member.ID, parent.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, item := range shared {
+		if item.ID == link.ID {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("成员看不到子分组卡片")
+	}
+	if err = s.VisitLink(ctx, member.ID, link.ID); err != nil {
+		t.Fatalf("子分组卡片访问统计失败：%v", err)
+	}
+	target, err := s.DefaultGroup(ctx, member.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := s.SaveSharedLink(ctx, member.ID, link.ID, target.ID)
+	if err != nil {
+		t.Fatalf("收藏子分组卡片失败：%v", err)
+	}
+	if saved.UserID != member.ID || saved.Visibility != "private" {
+		t.Fatalf("收藏结果错误：%+v", saved)
+	}
+}
+
+// TestImportRejectsInvalidRecords 导入不能绕过正常卡片的校验规则。
+func TestImportRejectsInvalidRecords(t *testing.T) {
+	ctx := context.Background()
+	s, userID := testStore(t)
+	long := make([]rune, 250)
+	for i := range long {
+		long[i] = '长'
+	}
+	payload := ExportData{Version: 1, Links: []ExportLink{{Title: string(long), URL: "https://toolong.example.com", Visibility: "private", IconSource: "letter"}}}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.Import(ctx, userID, raw); err == nil {
+		t.Fatal("超长标题的导入未被拒绝")
+	}
+	payload = ExportData{Version: 1, Links: []ExportLink{{Title: "正常", URL: "https://ok.example.com", Visibility: "secret", IconSource: "letter"}}}
+	raw, err = json.Marshal(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.Import(ctx, userID, raw); err == nil {
+		t.Fatal("非法可见范围的导入未被拒绝")
+	}
+	payload = ExportData{Version: 1, Links: []ExportLink{{Title: "正常", URL: "https://ok.example.com", Visibility: "private", IconSource: "letter"}}}
+	raw, err = json.Marshal(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := s.Import(ctx, userID, raw)
+	if err != nil {
+		t.Fatalf("合法导入失败：%v", err)
+	}
+	if result.Links != 1 {
+		t.Fatalf("导入数量=%d", result.Links)
+	}
+}
+
+// TestMoveLinkIsAtomic 移动卡片后源分组与目标分组排序都要落库。
+func TestMoveLinkIsAtomic(t *testing.T) {
+	ctx := context.Background()
+	s, userID := testStore(t)
+	source, err := s.CreateGroup(ctx, userID, "源", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target, err := s.CreateGroup(ctx, userID, "目标", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, _, err := s.CreateLink(ctx, userID, LinkInput{GroupID: source.ID, Title: "第一张", URL: "https://one.example.com", IconSource: "letter"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, _, err := s.CreateLink(ctx, userID, LinkInput{GroupID: source.ID, Title: "第二张", URL: "https://two.example.com", IconSource: "letter"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	third, _, err := s.CreateLink(ctx, userID, LinkInput{GroupID: target.ID, Title: "第三张", URL: "https://three.example.com", IconSource: "letter"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.MoveLink(ctx, userID, second.ID, target.ID, 0); err != nil {
+		t.Fatal(err)
+	}
+	links, err := s.Links(ctx, userID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	positions := map[int64]int{}
+	for index, link := range links {
+		positions[link.ID] = index
+	}
+	if positions[second.ID] > positions[third.ID] {
+		t.Fatal("移动后的卡片没有排在目标位置")
+	}
+	moved, err := s.Link(ctx, userID, second.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if moved.GroupID != target.ID {
+		t.Fatalf("卡片所属分组=%d", moved.GroupID)
+	}
+	remaining, err := s.Link(ctx, userID, first.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if remaining.GroupID != source.ID {
+		t.Fatal("源分组卡片被误改")
+	}
+	if err = s.MoveLink(ctx, userID, second.ID, target.ID, 99); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestMigrationsAreRecordedByRunner 迁移版本由运行器统一记录，重复启动不会重复执行。
+func TestMigrationsAreRecordedByRunner(t *testing.T) {
+	dir := t.TempDir()
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.EnsureDefaultAdmin(context.Background(), "admin1234"); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	reopened, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	var count int
+	if err = reopened.db.QueryRow("SELECT count(*) FROM schema_migrations").Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 3 {
+		t.Fatalf("迁移版本记录数=%d", count)
+	}
+	var token string
+	if err = reopened.db.QueryRow("SELECT fetch_token FROM links LIMIT 1").Scan(&token); err != nil {
+		t.Fatal(err)
+	}
+}

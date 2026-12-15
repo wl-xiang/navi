@@ -1,13 +1,15 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from './lib/api'
+import { currentPath, navigate, subscribePath } from './lib/router'
 import { Spinner } from './components/ui'
 import { PublicPage } from './PublicPage'
 import { LoginPage } from './features/auth/LoginPage'
-import { Workspace } from './Workspace'
+import { Workspace } from './features/workspace/Workspace'
 import type { SiteSettings, User } from './types'
 
 const defaultDescription = '离线优先的团队导航'
+
 function SiteMetadata() {
   const { data } = useQuery({ queryKey: ['site-meta'], queryFn: () => api.get<SiteSettings>('/api/public/settings'), staleTime: 10000 })
   useEffect(() => {
@@ -25,15 +27,44 @@ function SiteMetadata() {
   return null
 }
 
+type Screen = 'public' | 'login' | 'home'
+
 export function App() {
   const queryClient = useQueryClient()
   const { data: user, isLoading } = useQuery({ queryKey: ['me'], queryFn: api.me, retry: false, staleTime: 30000 })
-  const [screen, setScreen] = useState<'public' | 'login' | 'home'>(() => location.pathname === '/login' || location.pathname === '/add' ? 'login' : 'public')
-  useEffect(() => { const reset = () => { queryClient.setQueryData(['me'], null); setScreen('login') }; window.addEventListener('navi:unauthorized', reset); return () => window.removeEventListener('navi:unauthorized', reset) }, [queryClient])
-  useEffect(() => { if (user && screen === 'login' && location.pathname !== '/add') setScreen('home') }, [user, screen])
+  const [path, setPath] = useState(currentPath())
+  useEffect(() => subscribePath(setPath), [])
+
+  // 身份失效（会话过期或被禁用）时清空全部业务缓存，避免换账号后看到上一账号的数据。
+  useEffect(() => {
+    const reset = () => {
+      queryClient.clear()
+      queryClient.setQueryData(['me'], null)
+      navigate('/login', true)
+    }
+    window.addEventListener('navi:unauthorized', reset)
+    return () => window.removeEventListener('navi:unauthorized', reset)
+  }, [queryClient])
+
+  const screen = useMemo<Screen>(() => {
+    if (path === '/login') return 'login'
+    if (path === '/public') return 'public'
+    if (path === '/add') return user ? 'home' : 'login'
+    return user ? 'home' : 'public'
+  }, [path, user])
+
+  const onLoggedIn = (logged: User) => {
+    queryClient.setQueryData(['me'], logged)
+    if (currentPath() === '/login') navigate('/', true)
+  }
+
   let content
   if (isLoading) content = <Spinner label="正在打开 Navi" />
-  else if (!user) content = screen === 'login' ? <LoginPage onBack={() => { history.pushState({}, '', '/'); setScreen('public') }} onSuccess={(logged: User) => { queryClient.setQueryData(['me'], logged); if (location.pathname === '/login') history.replaceState({}, '', '/'); setScreen('home') }} /> : <PublicPage onLogin={() => { history.pushState({}, '', '/login'); setScreen('login') }} />
-  else content = screen === 'public' ? <PublicPage onBack={() => setScreen('home')} /> : <Workspace user={user} onPublic={() => setScreen('public')} onLogout={() => { queryClient.clear(); queryClient.setQueryData(['me'], null); history.pushState({}, '', '/'); setScreen('public') }} />
+  else if (!user) content = screen === 'login'
+    ? <LoginPage onBack={() => navigate('/')} onSuccess={onLoggedIn} />
+    : <PublicPage onLogin={() => navigate('/login')} />
+  else content = screen === 'public'
+    ? <PublicPage onBack={() => navigate('/')} />
+    : <Workspace user={user} onPublic={() => navigate('/public')} onLogout={() => { queryClient.clear(); queryClient.setQueryData(['me'], null); navigate('/public', true) }} />
   return <><SiteMetadata />{content}</>
 }

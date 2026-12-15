@@ -5,16 +5,25 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"sort"
 	"strings"
 )
 
-const linkColumns = "id,user_id,group_id,title,url,alt_url,origin,host,domain,remark,visibility,icon_source,icon_key,fetch_state,click_count,last_opened_at,check_state,checked_at,deleted_at,sort_key,created_at,updated_at"
-const linkColumnsL = "l.id,l.user_id,l.group_id,l.title,l.url,l.alt_url,l.origin,l.host,l.domain,l.remark,l.visibility,l.icon_source,l.icon_key,l.fetch_state,l.click_count,l.last_opened_at,l.check_state,l.checked_at,l.deleted_at,l.sort_key,l.created_at,l.updated_at"
+const linkColumns = "id,user_id,group_id,title,url,alt_url,origin,host,domain,remark,visibility,icon_source,icon_key,fetch_state,click_count,last_opened_at,check_state,checked_at,deleted_at,sort_key,created_at,updated_at,fetch_token"
+const linkColumnsL = "l.id,l.user_id,l.group_id,l.title,l.url,l.alt_url,l.origin,l.host,l.domain,l.remark,l.visibility,l.icon_source,l.icon_key,l.fetch_state,l.click_count,l.last_opened_at,l.check_state,l.checked_at,l.deleted_at,l.sort_key,l.created_at,l.updated_at,l.fetch_token"
+
+// sharedRootExpr 把卡片所属分组映射到顶层分组：共享成员只登记在顶层分组上，
+// 子分组的卡片沿用顶层分组的成员可见范围。
+const sharedRootExpr = "CASE WHEN g.parent_id != 0 THEN g.parent_id ELSE g.id END"
+
+// executor 统一收口 Exec 与 QueryRow，供事务内外共用。
+type executor interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
 
 func scanLink(row interface{ Scan(...any) error }) (Link, error) {
 	var l Link
-	err := row.Scan(&l.ID, &l.UserID, &l.GroupID, &l.Title, &l.URL, &l.AltURL, &l.Origin, &l.Host, &l.Domain, &l.Remark, &l.Visibility, &l.IconSource, &l.IconKey, &l.FetchState, &l.ClickCount, &l.LastOpenedAt, &l.CheckState, &l.CheckedAt, &l.DeletedAt, &l.SortKey, &l.CreatedAt, &l.UpdatedAt)
+	err := row.Scan(&l.ID, &l.UserID, &l.GroupID, &l.Title, &l.URL, &l.AltURL, &l.Origin, &l.Host, &l.Domain, &l.Remark, &l.Visibility, &l.IconSource, &l.IconKey, &l.FetchState, &l.ClickCount, &l.LastOpenedAt, &l.CheckState, &l.CheckedAt, &l.DeletedAt, &l.SortKey, &l.CreatedAt, &l.UpdatedAt, &l.FetchToken)
 	l.Port = effectivePort(l.URL)
 	l.IconURL = iconURL(l)
 	return l, err
@@ -62,6 +71,18 @@ func (s *Store) ownedLink(ctx context.Context, userID, id int64) (Link, error) {
 	return l, err
 }
 
+// nextSortKey 统一计算分组内下一张卡片的排序键。
+func nextSortKey(ctx context.Context, q executor, userID, groupID int64) (int64, error) {
+	var max sql.NullInt64
+	if err := q.QueryRowContext(ctx, "SELECT max(sort_key) FROM links WHERE user_id=? AND group_id=? AND deleted_at=''", userID, groupID).Scan(&max); err != nil {
+		return 0, err
+	}
+	if max.Valid {
+		return max.Int64 + 1024, nil
+	}
+	return 1024, nil
+}
+
 func validateVisibility(v string) error {
 	if v == "" {
 		return nil
@@ -71,23 +92,18 @@ func validateVisibility(v string) error {
 	}
 	return nil
 }
-func (s *Store) prepareLink(ctx context.Context, userID int64, input LinkInput) (LinkInput, URLInfo, error) {
+
+// validateLinkInput 校验并规范化卡片输入，不访问数据库，可被导入流程复用。
+func validateLinkInput(input LinkInput) (LinkInput, URLInfo, error) {
 	info, err := ParseLinkURLs(input.URL, input.AltURL)
 	if err != nil {
 		return input, info, err
-	}
-	g, err := s.groupOwned(ctx, input.GroupID, userID)
-	if err != nil {
-		return input, info, fmt.Errorf("目标分组不存在")
 	}
 	if input.Visibility == "" {
 		input.Visibility = "private"
 	}
 	if err = validateVisibility(input.Visibility); err != nil {
 		return input, info, err
-	}
-	if g.Name == "未分组" && input.Visibility == "grouped" {
-		return input, info, fmt.Errorf("未分组中的卡片不能设为分组可见")
 	}
 	input.URL = info.URL
 	input.AltURL = info.AltURL
@@ -115,6 +131,22 @@ func (s *Store) prepareLink(ctx context.Context, userID int64, input LinkInput) 
 	return input, info, nil
 }
 
+// prepareLink 在统一校验之上再确认目标分组归属与可见范围。
+func (s *Store) prepareLink(ctx context.Context, userID int64, input LinkInput) (LinkInput, URLInfo, error) {
+	input, info, err := validateLinkInput(input)
+	if err != nil {
+		return input, info, err
+	}
+	g, err := s.groupOwned(ctx, input.GroupID, userID)
+	if err != nil {
+		return input, info, fmt.Errorf("目标分组不存在")
+	}
+	if g.Name == "未分组" && input.Visibility == "grouped" {
+		return input, info, fmt.Errorf("未分组中的卡片不能设为分组可见")
+	}
+	return input, info, nil
+}
+
 func (s *Store) CreateLink(ctx context.Context, userID int64, input LinkInput) (Link, []Link, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -129,17 +161,10 @@ func (s *Store) CreateLink(ctx context.Context, userID int64, input LinkInput) (
 	l, err := s.insertLink(ctx, s.db, userID, input, info)
 	return l, duplicates, err
 }
-func (s *Store) insertLink(ctx context.Context, q interface {
-	ExecContext(context.Context, string, ...any) (sql.Result, error)
-	QueryRowContext(context.Context, string, ...any) *sql.Row
-}, userID int64, input LinkInput, info URLInfo) (Link, error) {
-	var max sql.NullInt64
-	if err := q.QueryRowContext(ctx, "SELECT max(sort_key) FROM links WHERE user_id=? AND group_id=? AND deleted_at=''", userID, input.GroupID).Scan(&max); err != nil {
+func (s *Store) insertLink(ctx context.Context, q executor, userID int64, input LinkInput, info URLInfo) (Link, error) {
+	sortKey, err := nextSortKey(ctx, q, userID, input.GroupID)
+	if err != nil {
 		return Link{}, err
-	}
-	sortKey := int64(1024)
-	if max.Valid {
-		sortKey = max.Int64 + 1024
 	}
 	state := "done"
 	if input.IconSource == "auto" || input.IconSource == "url" {
@@ -159,12 +184,17 @@ func (s *Store) duplicates(ctx context.Context, userID int64, url string, exclud
 		return nil, err
 	}
 	links, err := scanLinks(rows)
+	if err != nil {
+		return nil, err
+	}
 	for i := range links {
 		var name string
-		_ = s.db.QueryRowContext(ctx, "SELECT name FROM groups WHERE id=?", links[i].GroupID).Scan(&name)
+		if err = s.db.QueryRowContext(ctx, "SELECT name FROM groups WHERE id=?", links[i].GroupID).Scan(&name); err != nil {
+			return nil, err
+		}
 		links[i].GroupName = name
 	}
-	return links, err
+	return links, nil
 }
 
 type LinkPatch struct {
@@ -215,21 +245,24 @@ func (s *Store) UpdateLink(ctx context.Context, userID, id int64, p LinkPatch) (
 		return Link{}, err
 	}
 	state := old.FetchState
+	fetchToken := old.FetchToken
 	if input.IconSource != "auto" && input.IconSource != "url" {
+		// 用户手动指定图标时作废进行中的抓取，避免旧请求覆盖新图标。
 		state = "done"
+		fetchToken = ""
 	} else if input.URL != old.URL || input.IconSource != old.IconSource || input.IconKey != old.IconKey || state == "failed" {
+		// 抓取目标发生变化：旧代号作废，下次抓取会写入新代号。
 		state = "pending"
+		fetchToken = ""
 	}
 	sortKey := old.SortKey
 	if input.GroupID != old.GroupID {
-		var max sql.NullInt64
-		_ = s.db.QueryRowContext(ctx, "SELECT max(sort_key) FROM links WHERE user_id=? AND group_id=? AND deleted_at=''", userID, input.GroupID).Scan(&max)
-		sortKey = 1024
-		if max.Valid {
-			sortKey = max.Int64 + 1024
+		sortKey, err = nextSortKey(ctx, s.db, userID, input.GroupID)
+		if err != nil {
+			return Link{}, err
 		}
 	}
-	_, err = s.db.ExecContext(ctx, "UPDATE links SET group_id=?,title=?,url=?,alt_url=?,origin=?,host=?,domain=?,remark=?,visibility=?,icon_source=?,icon_key=?,fetch_state=?,sort_key=?,updated_at=? WHERE id=? AND user_id=?", input.GroupID, input.Title, info.URL, info.AltURL, info.Origin, info.Host, info.Domain, input.Remark, input.Visibility, input.IconSource, input.IconKey, state, sortKey, Now(), id, userID)
+	_, err = s.db.ExecContext(ctx, "UPDATE links SET group_id=?,title=?,url=?,alt_url=?,origin=?,host=?,domain=?,remark=?,visibility=?,icon_source=?,icon_key=?,fetch_state=?,fetch_token=?,sort_key=?,updated_at=? WHERE id=? AND user_id=?", input.GroupID, input.Title, info.URL, info.AltURL, info.Origin, info.Host, info.Domain, input.Remark, input.Visibility, input.IconSource, input.IconKey, state, fetchToken, sortKey, Now(), id, userID)
 	if err != nil {
 		return Link{}, err
 	}
@@ -248,13 +281,6 @@ func (s *Store) DeleteLink(ctx context.Context, userID, id int64) error {
 	}
 	return nil
 }
-func (s *Store) RestoreLink(ctx context.Context, userID, id int64) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	_, err := s.db.ExecContext(ctx, "UPDATE links SET deleted_at='',updated_at=? WHERE id=? AND user_id=?", Now(), id, userID)
-	return err
-}
-
 func (s *Store) BatchCreate(ctx context.Context, userID int64, groupID int64, visibility string, urls []string) ([]Link, error) {
 	if len(urls) < 1 || len(urls) > 50 {
 		return nil, fmt.Errorf("一次添加 1 到 50 个网址")
@@ -272,20 +298,18 @@ func (s *Store) BatchCreate(ctx context.Context, userID int64, groupID int64, vi
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback()
 	result := []Link{}
-	for i := range inputs {
-		l, err := s.insertLink(ctx, tx, userID, inputs[i], infos[i])
-		if err != nil {
-			return nil, err
+	err := s.withTx(ctx, func(tx *sql.Tx) error {
+		for i := range inputs {
+			l, err := s.insertLink(ctx, tx, userID, inputs[i], infos[i])
+			if err != nil {
+				return err
+			}
+			result = append(result, l)
 		}
-		result = append(result, l)
-	}
-	if err = tx.Commit(); err != nil {
+		return nil
+	})
+	if err != nil {
 		return nil, err
 	}
 	return result, nil
@@ -302,45 +326,40 @@ func (s *Store) BatchUpdate(ctx context.Context, userID int64, ids []int64, grou
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	for _, id := range ids {
-		l, err := scanLink(tx.QueryRowContext(ctx, "SELECT "+linkColumns+" FROM links WHERE id=? AND user_id=? AND deleted_at=''", id, userID))
-		if err != nil {
-			return ErrNotFound
-		}
-		target := l.GroupID
-		if groupID != nil {
-			target = *groupID
-		}
-		g, err := scanGroup(tx.QueryRowContext(ctx, "SELECT "+groupColumns+" FROM groups WHERE id=? AND user_id=? AND deleted_at=''", target, userID))
-		if err != nil {
-			return fmt.Errorf("目标分组不存在")
-		}
-		vis := l.Visibility
-		if visibility != nil {
-			vis = *visibility
-		}
-		if g.Name == "未分组" && vis == "grouped" {
-			return fmt.Errorf("未分组中的卡片不能设为分组可见")
-		}
-		sortKey := l.SortKey
-		if target != l.GroupID {
-			var max sql.NullInt64
-			_ = tx.QueryRowContext(ctx, "SELECT max(sort_key) FROM links WHERE user_id=? AND group_id=?", userID, target).Scan(&max)
-			sortKey = 1024
-			if max.Valid {
-				sortKey = max.Int64 + 1024
+	return s.withTx(ctx, func(tx *sql.Tx) error {
+		for _, id := range ids {
+			l, err := scanLink(tx.QueryRowContext(ctx, "SELECT "+linkColumns+" FROM links WHERE id=? AND user_id=? AND deleted_at=''", id, userID))
+			if err != nil {
+				return ErrNotFound
+			}
+			target := l.GroupID
+			if groupID != nil {
+				target = *groupID
+			}
+			g, err := scanGroup(tx.QueryRowContext(ctx, "SELECT "+groupColumns+" FROM groups WHERE id=? AND user_id=? AND deleted_at=''", target, userID))
+			if err != nil {
+				return fmt.Errorf("目标分组不存在")
+			}
+			vis := l.Visibility
+			if visibility != nil {
+				vis = *visibility
+			}
+			if g.Name == "未分组" && vis == "grouped" {
+				return fmt.Errorf("未分组中的卡片不能设为分组可见")
+			}
+			sortKey := l.SortKey
+			if target != l.GroupID {
+				sortKey, err = nextSortKey(ctx, tx, userID, target)
+				if err != nil {
+					return err
+				}
+			}
+			if _, err = tx.ExecContext(ctx, "UPDATE links SET group_id=?,visibility=?,sort_key=?,updated_at=? WHERE id=?", target, vis, sortKey, Now(), id); err != nil {
+				return err
 			}
 		}
-		if _, err = tx.ExecContext(ctx, "UPDATE links SET group_id=?,visibility=?,sort_key=?,updated_at=? WHERE id=?", target, vis, sortKey, Now(), id); err != nil {
-			return err
-		}
-	}
-	return tx.Commit()
+		return nil
+	})
 }
 func (s *Store) BatchDelete(ctx context.Context, userID int64, ids []int64) error {
 	if len(ids) == 0 {
@@ -348,22 +367,19 @@ func (s *Store) BatchDelete(ctx context.Context, userID int64, ids []int64) erro
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	for _, id := range ids {
-		result, err := tx.ExecContext(ctx, "UPDATE links SET deleted_at=?,updated_at=? WHERE id=? AND user_id=? AND deleted_at=''", Now(), Now(), id, userID)
-		if err != nil {
-			return err
+	return s.withTx(ctx, func(tx *sql.Tx) error {
+		for _, id := range ids {
+			result, err := tx.ExecContext(ctx, "UPDATE links SET deleted_at=?,updated_at=? WHERE id=? AND user_id=? AND deleted_at=''", Now(), Now(), id, userID)
+			if err != nil {
+				return err
+			}
+			n, _ := result.RowsAffected()
+			if n != 1 {
+				return ErrNotFound
+			}
 		}
-		n, _ := result.RowsAffected()
-		if n != 1 {
-			return ErrNotFound
-		}
-	}
-	return tx.Commit()
+		return nil
+	})
 }
 func (s *Store) OrderLinks(ctx context.Context, userID, groupID int64, ids []int64) error {
 	s.mu.Lock()
@@ -375,32 +391,123 @@ func (s *Store) OrderLinks(ctx context.Context, userID, groupID int64, ids []int
 	if g.SortMode != "manual" {
 		return fmt.Errorf("非手动排序下不能拖拽")
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	return s.withTx(ctx, func(tx *sql.Tx) error {
+		var count int
+		if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM links WHERE user_id=? AND group_id=? AND deleted_at=''", userID, groupID).Scan(&count); err != nil {
+			return err
+		}
+		if count != len(ids) {
+			return fmt.Errorf("排序列表不完整")
+		}
+		seen := map[int64]bool{}
+		for i, id := range ids {
+			if seen[id] {
+				return fmt.Errorf("排序列表包含重复卡片")
+			}
+			seen[id] = true
+			result, err := tx.ExecContext(ctx, "UPDATE links SET sort_key=?,updated_at=? WHERE id=? AND user_id=? AND group_id=? AND deleted_at=''", (i+1)*1024, Now(), id, userID, groupID)
+			if err != nil {
+				return err
+			}
+			n, _ := result.RowsAffected()
+			if n != 1 {
+				return ErrNotFound
+			}
+		}
+		return nil
+	})
+}
+
+// MoveLink 在单个事务中完成“移动卡片 + 重排源分组与目标分组”，避免多请求部分失败导致界面与服务端不一致。
+func (s *Store) MoveLink(ctx context.Context, userID, linkID, targetGroupID int64, targetIndex int) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	link, err := s.ownedLink(ctx, userID, linkID)
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
-	var count int
-	_ = tx.QueryRowContext(ctx, "SELECT count(*) FROM links WHERE user_id=? AND group_id=? AND deleted_at=''", userID, groupID).Scan(&count)
-	if count != len(ids) {
-		return fmt.Errorf("排序列表不完整")
+	target, err := s.groupOwned(ctx, targetGroupID, userID)
+	if err != nil {
+		return fmt.Errorf("目标分组不存在")
 	}
-	seen := map[int64]bool{}
-	for i, id := range ids {
-		if seen[id] {
-			return fmt.Errorf("排序列表包含重复卡片")
+	if target.SortMode != "manual" {
+		return fmt.Errorf("非手动排序下不能拖拽")
+	}
+	source, err := s.groupOwned(ctx, link.GroupID, userID)
+	if err != nil {
+		return err
+	}
+	if source.ID != target.ID && source.SortMode != "manual" {
+		return fmt.Errorf("非手动排序下不能拖拽")
+	}
+	return s.withTx(ctx, func(tx *sql.Tx) error {
+		if source.ID != target.ID {
+			if _, err := tx.ExecContext(ctx, "UPDATE links SET group_id=?,updated_at=? WHERE id=? AND user_id=?", target.ID, Now(), linkID, userID); err != nil {
+				return err
+			}
+			sourceIDs, err := linkIDsInGroup(ctx, tx, userID, source.ID)
+			if err != nil {
+				return err
+			}
+			if err = assignSortKeys(ctx, tx, userID, source.ID, sourceIDs); err != nil {
+				return err
+			}
 		}
-		seen[id] = true
-		result, err := tx.ExecContext(ctx, "UPDATE links SET sort_key=?,updated_at=? WHERE id=? AND user_id=? AND group_id=? AND deleted_at=''", (i+1)*1024, Now(), id, userID, groupID)
+		targetIDs, err := linkIDsInGroup(ctx, tx, userID, target.ID)
 		if err != nil {
 			return err
 		}
-		n, _ := result.RowsAffected()
-		if n != 1 {
-			return ErrNotFound
+		targetIDs = removeID(targetIDs, linkID)
+		if targetIndex < 0 {
+			targetIndex = 0
+		}
+		if targetIndex > len(targetIDs) {
+			targetIndex = len(targetIDs)
+		}
+		ordered := make([]int64, 0, len(targetIDs)+1)
+		ordered = append(ordered, targetIDs[:targetIndex]...)
+		ordered = append(ordered, linkID)
+		ordered = append(ordered, targetIDs[targetIndex:]...)
+		return assignSortKeys(ctx, tx, userID, target.ID, ordered)
+	})
+}
+
+func linkIDsInGroup(ctx context.Context, q interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}, userID, groupID int64) ([]int64, error) {
+	rows, err := q.QueryContext(ctx, "SELECT id FROM links WHERE user_id=? AND group_id=? AND deleted_at='' ORDER BY sort_key,id", userID, groupID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	ids := []int64{}
+	for rows.Next() {
+		var id int64
+		if err = rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
+func assignSortKeys(ctx context.Context, tx *sql.Tx, userID, groupID int64, ids []int64) error {
+	for index, id := range ids {
+		if _, err := tx.ExecContext(ctx, "UPDATE links SET sort_key=?,updated_at=? WHERE id=? AND user_id=? AND group_id=? AND deleted_at=''", (index+1)*1024, Now(), id, userID, groupID); err != nil {
+			return err
 		}
 	}
-	return tx.Commit()
+	return nil
+}
+
+func removeID(ids []int64, id int64) []int64 {
+	result := make([]int64, 0, len(ids))
+	for _, item := range ids {
+		if item != id {
+			result = append(result, item)
+		}
+	}
+	return result
 }
 
 func (s *Store) sharedLinks(ctx context.Context, memberID, rootGroupID int64) ([]Link, error) {
@@ -414,15 +521,20 @@ func (s *Store) sharedLinks(ctx context.Context, memberID, rootGroupID int64) ([
 	}
 	return links, err
 }
+
+// SaveSharedLink 收藏共享卡片：可见范围与列表、访问统计保持一致，子分组卡片同样允许收藏。
 func (s *Store) SaveSharedLink(ctx context.Context, userID, linkID, targetGroup int64) (Link, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	rows, err := s.db.QueryContext(ctx, "SELECT "+linkColumnsL+" FROM links l JOIN groups g ON g.id=l.group_id JOIN group_members gm ON gm.group_id=g.id WHERE l.id=? AND gm.user_id=? AND l.visibility IN('grouped','public') AND l.deleted_at='' AND g.deleted_at=''", linkID, userID)
+	rows, err := s.db.QueryContext(ctx, "SELECT "+linkColumnsL+" FROM links l JOIN groups g ON g.id=l.group_id JOIN group_members gm ON gm.group_id=("+sharedRootExpr+") WHERE l.id=? AND gm.user_id=? AND l.visibility IN('grouped','public') AND l.deleted_at='' AND g.deleted_at=''", linkID, userID)
 	if err != nil {
 		return Link{}, err
 	}
 	list, err := scanLinks(rows)
-	if err != nil || len(list) == 0 {
+	if err != nil {
+		return Link{}, err
+	}
+	if len(list) == 0 {
 		return Link{}, ErrNotFound
 	}
 	old := list[0]
@@ -433,11 +545,13 @@ func (s *Store) SaveSharedLink(ctx context.Context, userID, linkID, targetGroup 
 	}
 	return s.insertLink(ctx, s.db, userID, input, info)
 }
+
+// VisitLink 记录访问次数，可见范围与共享列表一致（子分组沿用顶层分组成员）。
 func (s *Store) VisitLink(ctx context.Context, userID, id int64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var count int
-	err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM links l LEFT JOIN groups g ON g.id=l.group_id LEFT JOIN group_members gm ON gm.group_id=g.id AND gm.user_id=? WHERE l.id=? AND l.deleted_at='' AND g.deleted_at='' AND (l.user_id=? OR (gm.user_id=? AND l.visibility IN('grouped','public')))", userID, id, userID, userID).Scan(&count)
+	err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM links l LEFT JOIN groups g ON g.id=l.group_id LEFT JOIN group_members gm ON gm.group_id=("+sharedRootExpr+") AND gm.user_id=? WHERE l.id=? AND l.deleted_at='' AND g.deleted_at='' AND (l.user_id=? OR (gm.user_id=? AND l.visibility IN('grouped','public')))", userID, id, userID, userID).Scan(&count)
 	if err != nil {
 		return err
 	}
@@ -487,7 +601,7 @@ func (s *Store) PublicLinks(ctx context.Context) (PublicData, error) {
 				return result, err
 			}
 			g.OwnerName = owner.Name()
-			result.Groups = append(result.Groups, PublicGroup{Group: g, Owner: owner, Links: []Link{}})
+			result.Groups = append(result.Groups, PublicGroup{Group: g, Owner: owner.Summary(), Links: []Link{}})
 			index = len(result.Groups) - 1
 			positions[key] = index
 		}
@@ -496,30 +610,9 @@ func (s *Store) PublicLinks(ctx context.Context) (PublicData, error) {
 	result.Settings, _ = s.siteSettings(ctx)
 	admin, err := scanUser(s.db.QueryRowContext(ctx, "SELECT "+userColumns+" FROM users WHERE role='admin' ORDER BY id LIMIT 1"))
 	if err == nil {
-		result.Preferences = admin.Preferences
+		result.Preferences = PublicPreferences{Accent: preferenceString(admin.Preferences, "accent", "blue"), Radius: preferenceInt(admin.Preferences, "radius", 16), Background: preferenceString(admin.Preferences, "background", "")}
 	} else {
-		result.Preferences = DefaultPreferences()
+		result.Preferences = PublicPreferences{Accent: "blue", Radius: 16}
 	}
 	return result, nil
-}
-func (s *Store) Duplicates(ctx context.Context, userID int64, url string, exclude int64) ([]Link, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	normalized, _, _, _, err := NormalizeURL(url)
-	if err != nil {
-		return nil, err
-	}
-	return s.duplicates(ctx, userID, normalized, exclude)
-}
-func SortedLinks(links []Link, mode string) {
-	switch mode {
-	case "name":
-		sort.SliceStable(links, func(i, j int) bool { return strings.ToLower(links[i].Title) < strings.ToLower(links[j].Title) })
-	case "clicks":
-		sort.SliceStable(links, func(i, j int) bool { return links[i].ClickCount > links[j].ClickCount })
-	case "recent":
-		sort.SliceStable(links, func(i, j int) bool { return links[i].CreatedAt > links[j].CreatedAt })
-	default:
-		sort.SliceStable(links, func(i, j int) bool { return links[i].SortKey < links[j].SortKey })
-	}
 }

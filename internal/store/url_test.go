@@ -22,6 +22,17 @@ func TestRejectUnsafeURL(t *testing.T) {
 		}
 	}
 }
+
+// TestNormalizeURLCaseInsensitive 大写协议与主机名都应被规范化。
+func TestNormalizeURLCaseInsensitive(t *testing.T) {
+	url, origin, host, domain, err := NormalizeURL("HTTPS://Example.COM/Path")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if url != "https://example.com/Path" || origin != "https://example.com" || host != "example.com" || domain != "example.com" {
+		t.Fatalf("规范化结果错误：%s %s %s %s", url, origin, host, domain)
+	}
+}
 func TestAlternateURL(t *testing.T) {
 	info, err := ParseLinkURLs("example.com", "example.org/backup")
 	if err != nil {

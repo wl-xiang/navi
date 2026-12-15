@@ -86,6 +86,12 @@ func Parse(args []string, output io.Writer) (Config, error) {
 	if len(cfg.AdminPassword) < 8 {
 		return cfg, fmt.Errorf("默认管理员密码至少 8 位")
 	}
+	switch strings.ToLower(strings.TrimSpace(cfg.LogLevel)) {
+	case "debug", "info", "warn", "error":
+		cfg.LogLevel = strings.ToLower(strings.TrimSpace(cfg.LogLevel))
+	default:
+		return cfg, fmt.Errorf("日志级别必须是 debug、info、warn 或 error")
+	}
 	return cfg, nil
 }
 

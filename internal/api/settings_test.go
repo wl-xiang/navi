@@ -33,10 +33,20 @@ func TestPublicSiteMetadataAndRadiusPreference(t *testing.T) {
 	if me.Preferences["radius"] != float64(22) {
 		t.Fatalf("API 圆角偏好=%v", me.Preferences["radius"])
 	}
+	if me.Preferences["card_view"] != "detail" {
+		t.Fatalf("部分提交未补齐默认偏好：%+v", me.Preferences)
+	}
 	public := decode[store.PublicData](t, mustCall(t, anonymous, "GET", base+"/api/public/links", nil, 200))
-	if public.Settings.SiteDescription != initial.SiteDescription || public.Preferences["radius"] != float64(22) {
+	if public.Settings.SiteDescription != initial.SiteDescription || public.Preferences.Radius != 22 {
 		t.Fatalf("公开数据未包含新设置：%+v", public)
 	}
+	// 公开接口不应下发个人偏好细节。
+	raw := mustCall(t, anonymous, "GET", base+"/api/public/links", nil, 200)
+	if strings.Contains(string(raw), "show_frequent") || strings.Contains(string(raw), "collapsed_groups") {
+		t.Fatalf("公开接口泄露了个人偏好：%s", raw)
+	}
+	mustCall(t, admin, "PUT", base+"/api/auth/preferences", map[string]any{"hidden_shared_groups": "x"}, 400)
+	mustCall(t, admin, "PUT", base+"/api/auth/preferences", map[string]any{"unknown_option": true}, 400)
 	updated.SiteDescription = strings.Repeat("字", 201)
 	mustCall(t, admin, "PUT", base+"/api/settings", updated, 400)
 }

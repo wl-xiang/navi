@@ -45,7 +45,7 @@ type CheckStatus struct {
 func NewServer(s *store.Store, cfg config.Config) http.Handler {
 	server := &Server{store: s, cfg: cfg, fetcher: favicon.NewFetcher(), mux: http.NewServeMux(), fetchSem: make(chan struct{}, 4), logins: map[string]*loginAttempt{}, checks: map[int64]*CheckStatus{}}
 	server.routes()
-	return server.recoverMiddleware(server.originMiddleware(server.mux))
+	return server.recoverMiddleware(server.availableMiddleware(server.originMiddleware(server.mux)))
 }
 func (s *Server) routes() {
 	s.mux.Handle("GET /healthz", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -78,6 +78,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/links/batch", s.batchLinks)
 	s.mux.HandleFunc("PATCH /api/links/{id}", s.patchLink)
 	s.mux.HandleFunc("DELETE /api/links/{id}", s.deleteLink)
+	s.mux.HandleFunc("POST /api/links/move", s.moveLink)
 	s.mux.HandleFunc("POST /api/links/batch-update", s.batchUpdate)
 	s.mux.HandleFunc("POST /api/links/batch-delete", s.batchDelete)
 	s.mux.HandleFunc("POST /api/links/{id}/visit", s.visit)
@@ -110,6 +111,17 @@ func (s *Server) recoverMiddleware(next http.Handler) http.Handler {
 				errorResponse(w, http.StatusInternalServerError, "internal", "服务器内部错误")
 			}
 		}()
+		next.ServeHTTP(w, r)
+	})
+}
+
+// availableMiddleware 在数据库恢复期间直接拒绝请求，避免访问已经关闭的连接。
+func (s *Server) availableMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !s.store.Available() {
+			errorResponse(w, http.StatusServiceUnavailable, "unavailable", "数据正在恢复，请稍后重试")
+			return
+		}
 		next.ServeHTTP(w, r)
 	})
 }
@@ -196,30 +208,62 @@ func requestLimit(w http.ResponseWriter, r *http.Request, max int64) bool {
 	r.Body = http.MaxBytesReader(w, r.Body, max)
 	return true
 }
+
+// afterWrite 处理卡片写入后的图标状态：关闭后台抓取时直接落到可用状态，否则排队抓取。
+func (s *Server) afterWrite(ctx context.Context, userID int64, link store.Link) store.Link {
+	if link.IconSource != "auto" && link.IconSource != "url" {
+		return link
+	}
+	if !s.cfg.IconFetch {
+		if err := s.store.MarkFetchSkipped(ctx, link.ID); err == nil {
+			if updated, err := s.store.Link(ctx, userID, link.ID); err == nil {
+				return updated
+			}
+		}
+		return link
+	}
+	s.queueFetch(link)
+	return link
+}
+
+// queueFetch 排队抓取图标；每次抓取带独立代号，过期响应不会覆盖更新的结果。
 func (s *Server) queueFetch(link store.Link) {
-	if !s.cfg.IconFetch || (link.IconSource != "auto" && link.IconSource != "url") {
+	if link.IconSource != "auto" && link.IconSource != "url" {
+		return
+	}
+	taskCtx, allowed := s.store.BeginTask()
+	if !allowed {
 		return
 	}
 	go func() {
-		s.fetchSem <- struct{}{}
+		defer s.store.EndTask()
+		select {
+		case s.fetchSem <- struct{}{}:
+		case <-taskCtx.Done():
+			return
+		}
 		defer func() { <-s.fetchSem }()
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		token := store.NewFetchToken()
+		if err := s.store.BeginFetch(taskCtx, link.ID, token, link.URL, link.IconKey); err != nil {
+			return
+		}
+		ctx, cancel := context.WithTimeout(taskCtx, 10*time.Second)
 		defer cancel()
 		if link.IconSource == "url" {
 			data, kind, err := s.fetcher.DownloadIcon(ctx, link.IconKey)
 			if err != nil {
-				_ = s.store.MarkFetchFailed(context.Background(), link.ID)
+				_ = s.store.MarkFetchFailed(context.Background(), link.ID, token)
 				return
 			}
-			_ = s.store.UpdateFetchedIcon(context.Background(), link.ID, "", data, kind)
+			_ = s.store.UpdateFetchedIcon(context.Background(), link.ID, token, "", data, kind)
 			return
 		}
 		result, err := s.fetcher.Fetch(ctx, link.URL)
 		if err != nil {
-			_ = s.store.MarkFetchFailed(context.Background(), link.ID)
+			_ = s.store.MarkFetchFailed(context.Background(), link.ID, token)
 			return
 		}
-		_ = s.store.UpdateFetchedIcon(context.Background(), link.ID, result.Title, result.Data, result.ContentType)
+		_ = s.store.UpdateFetchedIcon(context.Background(), link.ID, token, result.Title, result.Data, result.ContentType)
 	}()
 }
 func downloadName(w http.ResponseWriter, name string) {

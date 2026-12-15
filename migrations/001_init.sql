@@ -42,4 +42,3 @@ CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id,expires_at);
 CREATE INDEX IF NOT EXISTS idx_links_deleted ON links(deleted_at);
 CREATE INDEX IF NOT EXISTS idx_groups_deleted ON groups(deleted_at);
 INSERT OR IGNORE INTO settings(key,value) VALUES('site_title','Navi'),('site_logo',''),('site_favicon',''),('site_description','离线优先的团队导航'),('welcome_text','把常用的网站，放在一个地方。');
-INSERT OR IGNORE INTO schema_migrations(version) VALUES(1);

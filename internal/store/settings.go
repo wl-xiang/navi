@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 )
 
 func (s *Store) siteSettings(ctx context.Context) (SiteSettings, error) {
@@ -45,17 +46,14 @@ func (s *Store) UpdateSettings(ctx context.Context, value SiteSettings) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	for key, item := range map[string]string{"site_title": value.SiteTitle, "site_logo": value.SiteLogo, "site_favicon": value.SiteFavicon, "site_description": value.SiteDescription, "welcome_text": value.WelcomeText} {
-		if _, err = tx.ExecContext(ctx, "INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", key, item); err != nil {
-			return err
+	return s.withTx(ctx, func(tx *sql.Tx) error {
+		for key, item := range map[string]string{"site_title": value.SiteTitle, "site_logo": value.SiteLogo, "site_favicon": value.SiteFavicon, "site_description": value.SiteDescription, "welcome_text": value.WelcomeText} {
+			if _, err := tx.ExecContext(ctx, "INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", key, item); err != nil {
+				return err
+			}
 		}
-	}
-	return tx.Commit()
+		return nil
+	})
 }
 func (s *Store) LinksToCheck(ctx context.Context, userID int64) ([]Link, error) {
 	s.mu.RLock()

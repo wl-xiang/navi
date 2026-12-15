@@ -45,18 +45,64 @@ func TestSiteSettingsAndRadiusPreference(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if admin.Preferences["radius"] != float64(16) {
+	if admin.Preferences["radius"] != 16 {
 		t.Fatalf("默认圆角=%v", admin.Preferences["radius"])
 	}
 	admin.Preferences["radius"] = 22
-	if err = s.UpdatePreferences(ctx, admin.ID, admin.Preferences); err != nil {
+	if _, err = s.UpdatePreferences(ctx, admin.ID, admin.Preferences); err != nil {
 		t.Fatal(err)
 	}
 	admin, err = s.UserByName(ctx, "admin")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if admin.Preferences["radius"] != float64(22) {
+	if admin.Preferences["radius"] != 22 {
 		t.Fatalf("保存圆角=%v", admin.Preferences["radius"])
+	}
+}
+
+// TestUpdatePreferencesRejectsInvalidValues 非法偏好不应该落库。
+func TestUpdatePreferencesRejectsInvalidValues(t *testing.T) {
+	ctx := context.Background()
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err = s.EnsureDefaultAdmin(ctx, "admin1234"); err != nil {
+		t.Fatal(err)
+	}
+	admin, err := s.UserByName(ctx, "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := []map[string]any{
+		{"hidden_shared_groups": "x"},
+		{"collapsed_groups": nil},
+		{"show_frequent": "yes"},
+		{"card_view": "grid"},
+		{"accent": "black"},
+		{"radius": 999},
+		{"unknown_option": true},
+	}
+	for _, payload := range cases {
+		if _, err = s.UpdatePreferences(ctx, admin.ID, payload); err == nil {
+			t.Fatalf("非法偏好未被拒绝：%v", payload)
+		}
+	}
+	// 部分提交时服务端会补齐默认值，避免前端拿到缺少键的偏好。
+	normalized, err := s.UpdatePreferences(ctx, admin.ID, map[string]any{"radius": 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if normalized["radius"] != 20 || normalized["card_view"] != "detail" {
+		t.Fatalf("部分提交未合并默认值：%v", normalized)
+	}
+	admin, err = s.UserByName(ctx, "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if admin.Preferences["card_view"] != "detail" || admin.Preferences["radius"] != 20 {
+		t.Fatalf("落库偏好不完整：%v", admin.Preferences)
 	}
 }

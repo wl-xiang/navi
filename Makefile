@@ -12,7 +12,7 @@ TARGETS := linux/arm64 linux/amd64 windows/amd64
 LDFLAGS := -s -w -X main.version=$(VERSION) -X main.commit=$(COMMIT)
 GOBUILD := CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)"
 
-.PHONY: all deps dev dev-server frontend build build-all test test-go test-web lint run clean tidy $(TARGETS)
+.PHONY: all deps dev dev-server frontend build build-all test test-go test-go-race test-web lint fmt run clean tidy $(TARGETS)
 all: build
 
 deps:
@@ -39,8 +39,19 @@ $(TARGETS):
 
 test: test-go test-web
 
+# 普通测试不依赖前端构建产物：页面元信息测试直接校验内嵌占位页。
 test-go:
-	@go test -race ./... || go test ./...
+	go test ./...
+
+# 竞态检测单独成目标；只有工具链不可用时才跳过，真实 data race 不会再被普通测试掩盖。
+test-go-race:
+	@if go test -race -run '^$' ./internal/store >/dev/null 2>&1; then \
+		go test -race ./...; \
+	elif CGO_ENABLED=1 go test -race -run '^$' ./internal/store >/dev/null 2>&1; then \
+		CGO_ENABLED=1 go test -race ./...; \
+	else \
+		echo "race detector unavailable in this environment; skipped"; \
+	fi
 
 test-web:
 	cd $(WEB) && npm run test -- --run
@@ -49,6 +60,9 @@ lint:
 	go vet ./...
 	@test -z "$$(gofmt -l .)" || (gofmt -l . && exit 1)
 	cd $(WEB) && npm run lint
+
+fmt:
+	gofmt -w cmd internal migrations
 
 run: build
 	./bin/$(BINARY)-$(GOOS)-$(GOARCH)$(EXT)

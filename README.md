@@ -31,7 +31,7 @@ navi --remote --port 8080
 - 后台抓取标题和图标、标题首字、域名首字母、64 个离线 SVG 内置图标、自定义上传和图标地址。
 - 点击统计、常用和最近添加、手动失效检测。
 - 回收站 30 天保留与恢复、删除撤销。
-- 浏览器书签 HTML / JSON 导入导出、整站 ZIP 备份与恢复。
+- 浏览器书签 HTML / JSON 导入导出、整站 ZIP 备份与恢复；个人 JSON 不包含自定义图标文件，整站备份才包含图标与背景图。
 - 深浅色与跟随系统、5 套强调色、自定义背景、8–24px 全局圆角实时预览；网站名称、说明、欢迎文字、Logo 和 SVG favicon 均可配置，浏览器标签默认显示“Navi - 离线优先的团队导航”。
 - 拖入网址快速添加，以及“添加到 navi”书签代码。
 
@@ -40,7 +40,8 @@ navi --remote --port 8080
 ```sh
 make deps       # 安装依赖
 make dev        # Go :8080 + Vite :5173
-make test       # Go 与 Vitest
+make test         # Go 与 Vitest
+make test-go-race # Go 竞态检测（工具链不可用时自动跳过）
 make lint       # go vet、gofmt、TypeScript
 make build      # 只构建当前 GOOS/GOARCH
 make build-all  # linux/arm64、linux/amd64、windows/amd64
@@ -68,14 +69,14 @@ navi version
 | — | `NAVI_SESSION_HOURS` | `168` | 会话小时数 |
 | — | `NAVI_ICON_FETCH` | `true` | 自动抓取标题与图标 |
 | — | `NAVI_ADMIN_PASSWORD` | `admin1234` | 仅首次初始化管理员 |
-| — | `NAVI_LOG_LEVEL` | `info` | 日志级别 |
+| — | `NAVI_LOG_LEVEL` | `info` | 日志级别，取值 `debug` / `info` / `warn` / `error`，非法值会在启动时报错 |
 
 ## 数据安全
 
 - 仅允许 HTTP/HTTPS 卡片网址；SVG 上传会删除脚本、事件和外部引用，并只通过图片响应提供。
 - 会话 Cookie 使用 `HttpOnly`、`SameSite=Lax`，数据库只保存令牌 SHA-256。
 - 写接口校验同源 `Origin`；连续 5 次登录失败锁定用户名 5 分钟。
-- 整站恢复仅管理员可操作，必须再次输入密码；恢复前的数据目录会保留为带时间戳的副本。
+- 整站恢复仅管理员可操作，必须再次输入密码；恢复前的数据目录会保留为带时间戳的副本（自动保留最近 3 份），恢复期间后台抓取与失效检测任务会先停止，完成后再继续。
 - 自动抓取和失效检测是仅有的外部网络请求来源；内网用途下允许访问内网地址，但自动抓取仅允许 80/443 端口。
 
 详细产品和接口约定见 [`docs/design`](docs/design)。

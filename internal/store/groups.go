@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"sort"
 	"strings"
 )
 
@@ -30,6 +29,18 @@ func scanGroups(rows *sql.Rows) ([]Group, error) {
 	return result, rows.Err()
 }
 
+// nextGroupSortKey 统一计算分组在同级中的下一个排序键。
+func nextGroupSortKey(ctx context.Context, q executor, userID, parentID int64) (int64, error) {
+	var max sql.NullInt64
+	if err := q.QueryRowContext(ctx, "SELECT max(sort_key) FROM groups WHERE user_id=? AND parent_id=? AND deleted_at='' AND name!='未分组'", userID, parentID).Scan(&max); err != nil {
+		return 0, err
+	}
+	if max.Valid {
+		return max.Int64 + 1024, nil
+	}
+	return 1024, nil
+}
+
 func (s *Store) ownedGroups(ctx context.Context, userID int64) ([]Group, error) {
 	rows, err := s.db.QueryContext(ctx, "SELECT "+groupColumns+" FROM groups WHERE user_id=? AND deleted_at='' ORDER BY sort_key,id", userID)
 	if err != nil {
@@ -47,16 +58,21 @@ func (s *Store) ownedGroups(ctx context.Context, userID int64) ([]Group, error) 
 	for rows.Next() {
 		var id int64
 		var n int
-		_ = rows.Scan(&id, &n)
+		if err = rows.Scan(&id, &n); err != nil {
+			rows.Close()
+			return nil, err
+		}
 		counts[id] = n
 	}
+	if err = rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
 	rows.Close()
-	byID := map[int64]*Group{}
 	roots := []Group{}
 	for i := range groups {
 		g := groups[i]
 		g.LinkCount = counts[g.ID]
-		byID[g.ID] = &g
 		if g.ParentID == 0 {
 			roots = append(roots, g)
 		}
@@ -123,7 +139,7 @@ func (s *Store) Groups(ctx context.Context, userID int64) ([]Group, []SharedGrou
 				parent.LinkCount += g.LinkCount
 			}
 		}
-		shared = append(shared, SharedGroup{Group: parent, Owner: owner, Links: links})
+		shared = append(shared, SharedGroup{Group: parent, Owner: owner.Summary(), Links: links})
 	}
 	return owned, shared, nil
 }
@@ -134,11 +150,6 @@ func (s *Store) groupOwned(ctx context.Context, id, userID int64) (Group, error)
 		return g, ErrNotFound
 	}
 	return g, err
-}
-func (s *Store) Group(ctx context.Context, id, userID int64) (Group, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.groupOwned(ctx, id, userID)
 }
 func (s *Store) DefaultGroup(ctx context.Context, userID int64) (Group, error) {
 	s.mu.RLock()
@@ -166,13 +177,9 @@ func (s *Store) CreateGroup(ctx context.Context, userID int64, name string, pare
 			return Group{}, fmt.Errorf("子分组只能建在普通顶层分组下")
 		}
 	}
-	var max sql.NullInt64
-	if err := s.db.QueryRowContext(ctx, "SELECT max(sort_key) FROM groups WHERE user_id=? AND parent_id=? AND deleted_at=''", userID, parentID).Scan(&max); err != nil {
+	sortKey, err := nextGroupSortKey(ctx, s.db, userID, parentID)
+	if err != nil {
 		return Group{}, err
-	}
-	sortKey := int64(1024)
-	if max.Valid {
-		sortKey = max.Int64 + 1024
 	}
 	now := Now()
 	result, err := s.db.ExecContext(ctx, "INSERT INTO groups(user_id,name,sort_key,parent_id,created_at,updated_at) VALUES(?,?,?,?,?,?)", userID, name, sortKey, parentID, now, now)
@@ -228,13 +235,16 @@ func (s *Store) UpdateGroup(ctx context.Context, userID, id int64, patch GroupPa
 		}
 	}
 	parentID := g.ParentID
+	sortKey := g.SortKey
 	if patch.ParentID != nil {
 		parentID = *patch.ParentID
 		if parentID == id {
 			return Group{}, fmt.Errorf("不能把分组移动到自己下面")
 		}
 		var childCount int
-		_ = s.db.QueryRowContext(ctx, "SELECT count(*) FROM groups WHERE parent_id=? AND deleted_at=''", id).Scan(&childCount)
+		if err = s.db.QueryRowContext(ctx, "SELECT count(*) FROM groups WHERE parent_id=? AND deleted_at=''", id).Scan(&childCount); err != nil {
+			return Group{}, err
+		}
 		if parentID != 0 {
 			if childCount > 0 {
 				return Group{}, fmt.Errorf("包含子分组的分组不能再移动到其他分组下")
@@ -244,17 +254,16 @@ func (s *Store) UpdateGroup(ctx context.Context, userID, id int64, patch GroupPa
 				return Group{}, fmt.Errorf("目标上级分组无效")
 			}
 			columns = 0
-		} else {
-			sortKey := int64(1024)
-			var max sql.NullInt64
-			_ = s.db.QueryRowContext(ctx, "SELECT max(sort_key) FROM groups WHERE user_id=? AND parent_id=0 AND name!='未分组' AND deleted_at=''", userID).Scan(&max)
-			if max.Valid {
-				sortKey = max.Int64 + 1024
+		}
+		// 只有上级分组真的变化时才重算排序键，重命名不会改变分组顺序。
+		if parentID != g.ParentID {
+			sortKey, err = nextGroupSortKey(ctx, s.db, userID, parentID)
+			if err != nil {
+				return Group{}, err
 			}
-			g.SortKey = sortKey
 		}
 	}
-	_, err = s.db.ExecContext(ctx, "UPDATE groups SET name=?,columns=?,sort_mode=?,parent_id=?,sort_key=?,updated_at=? WHERE id=?", name, columns, mode, parentID, g.SortKey, Now(), id)
+	_, err = s.db.ExecContext(ctx, "UPDATE groups SET name=?,columns=?,sort_mode=?,parent_id=?,sort_key=?,updated_at=? WHERE id=?", name, columns, mode, parentID, sortKey, Now(), id)
 	if err != nil {
 		if strings.Contains(strings.ToLower(err.Error()), "unique") {
 			return Group{}, ErrConflict
@@ -275,80 +284,80 @@ func (s *Store) DeleteGroup(ctx context.Context, userID, id int64, moveLinks boo
 		return fmt.Errorf("未分组不能删除")
 	}
 	now := Now()
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	ids := []int64{id}
-	rows, err := tx.QueryContext(ctx, "SELECT id FROM groups WHERE user_id=? AND parent_id=?", userID, id)
-	if err != nil {
-		return err
-	}
-	for rows.Next() {
-		var child int64
-		_ = rows.Scan(&child)
-		ids = append(ids, child)
-	}
-	rows.Close()
-	marks := strings.Repeat("?,", len(ids))
-	marks = marks[:len(marks)-1]
-	args := []any{now, userID}
-	for _, groupID := range ids {
-		args = append(args, groupID)
-	}
-	if _, err = tx.ExecContext(ctx, "UPDATE groups SET deleted_at=?,updated_at=? WHERE user_id=? AND id IN("+marks+")", append([]any{now, now, userID}, args[2:]...)...); err != nil {
-		return err
-	}
-	if moveLinks {
-		var ungrouped int64
-		if err = tx.QueryRowContext(ctx, "SELECT id FROM groups WHERE user_id=? AND name='未分组'", userID).Scan(&ungrouped); err != nil {
+	return s.withTx(ctx, func(tx *sql.Tx) error {
+		ids := []int64{id}
+		rows, err := tx.QueryContext(ctx, "SELECT id FROM groups WHERE user_id=? AND parent_id=?", userID, id)
+		if err != nil {
 			return err
 		}
-		if _, err = tx.ExecContext(ctx, "UPDATE links SET group_id=?,visibility=CASE WHEN visibility='grouped' THEN 'private' ELSE visibility END,updated_at=? WHERE user_id=? AND group_id IN("+marks+")", append([]any{ungrouped, Now(), userID}, args[2:]...)...); err != nil {
+		for rows.Next() {
+			var child int64
+			if err = rows.Scan(&child); err != nil {
+				rows.Close()
+				return err
+			}
+			ids = append(ids, child)
+		}
+		if err = rows.Err(); err != nil {
+			rows.Close()
 			return err
 		}
-	} else {
-		if _, err = tx.ExecContext(ctx, "UPDATE links SET deleted_at=?,updated_at=? WHERE user_id=? AND group_id IN("+marks+")", append([]any{now, Now(), userID}, args[2:]...)...); err != nil {
+		rows.Close()
+		marks := strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")
+		args := []any{userID}
+		for _, groupID := range ids {
+			args = append(args, groupID)
+		}
+		if _, err = tx.ExecContext(ctx, "UPDATE groups SET deleted_at=?,updated_at=? WHERE user_id=? AND id IN("+marks+")", append([]any{now, now, userID}, args[1:]...)...); err != nil {
 			return err
 		}
-	}
-	return tx.Commit()
+		if moveLinks {
+			var ungrouped int64
+			if err = tx.QueryRowContext(ctx, "SELECT id FROM groups WHERE user_id=? AND name='未分组'", userID).Scan(&ungrouped); err != nil {
+				return err
+			}
+			if _, err = tx.ExecContext(ctx, "UPDATE links SET group_id=?,visibility=CASE WHEN visibility='grouped' THEN 'private' ELSE visibility END,updated_at=? WHERE user_id=? AND group_id IN("+marks+")", append([]any{ungrouped, Now(), userID}, args[1:]...)...); err != nil {
+				return err
+			}
+			return nil
+		}
+		_, err = tx.ExecContext(ctx, "UPDATE links SET deleted_at=?,updated_at=? WHERE user_id=? AND group_id IN("+marks+")", append([]any{now, now, userID}, args[1:]...)...)
+		return err
+	})
 }
 
 func (s *Store) OrderGroups(ctx context.Context, userID, parentID int64, ids []int64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	var count int
-	if err = tx.QueryRowContext(ctx, "SELECT count(*) FROM groups WHERE user_id=? AND parent_id=? AND deleted_at='' AND name!='未分组'", userID, parentID).Scan(&count); err != nil {
-		return err
-	}
-	if count != len(ids) {
-		return fmt.Errorf("排序列表不完整")
-	}
-	seen := map[int64]bool{}
-	for index, id := range ids {
-		if seen[id] {
-			return fmt.Errorf("排序列表包含重复分组")
-		}
-		seen[id] = true
-		result, err := tx.ExecContext(ctx, "UPDATE groups SET sort_key=?,updated_at=? WHERE id=? AND user_id=? AND parent_id=? AND deleted_at='' AND name!='未分组'", (index+1)*1024, Now(), id, userID, parentID)
-		if err != nil {
+	return s.withTx(ctx, func(tx *sql.Tx) error {
+		var count int
+		if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM groups WHERE user_id=? AND parent_id=? AND deleted_at='' AND name!='未分组'", userID, parentID).Scan(&count); err != nil {
 			return err
 		}
-		n, _ := result.RowsAffected()
-		if n != 1 {
-			return ErrNotFound
+		if count != len(ids) {
+			return fmt.Errorf("排序列表不完整")
 		}
-	}
-	return tx.Commit()
+		seen := map[int64]bool{}
+		for index, id := range ids {
+			if seen[id] {
+				return fmt.Errorf("排序列表包含重复分组")
+			}
+			seen[id] = true
+			result, err := tx.ExecContext(ctx, "UPDATE groups SET sort_key=?,updated_at=? WHERE id=? AND user_id=? AND parent_id=? AND deleted_at='' AND name!='未分组'", (index+1)*1024, Now(), id, userID, parentID)
+			if err != nil {
+				return err
+			}
+			n, _ := result.RowsAffected()
+			if n != 1 {
+				return ErrNotFound
+			}
+		}
+		return nil
+	})
 }
-func (s *Store) Members(ctx context.Context, userID, groupID int64) ([]User, error) {
+
+// Members 返回分组成员的公开信息，不包含偏好、角色等内部字段。
+func (s *Store) Members(ctx context.Context, userID, groupID int64) ([]UserSummary, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	g, err := s.groupOwned(ctx, groupID, userID)
@@ -363,13 +372,13 @@ func (s *Store) Members(ctx context.Context, userID, groupID int64) ([]User, err
 		return nil, err
 	}
 	defer rows.Close()
-	result := []User{}
+	result := []UserSummary{}
 	for rows.Next() {
 		u, e := scanUser(rows)
 		if e != nil {
 			return nil, e
 		}
-		result = append(result, u)
+		result = append(result, u.Summary())
 	}
 	return result, rows.Err()
 }
@@ -383,30 +392,24 @@ func (s *Store) ReplaceMembers(ctx context.Context, userID, groupID int64, ids [
 	if g.ParentID != 0 || g.Name == "未分组" {
 		return ErrForbidden
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if _, err = tx.ExecContext(ctx, "DELETE FROM group_members WHERE group_id=?", groupID); err != nil {
-		return err
-	}
-	seen := map[int64]bool{}
-	for _, id := range ids {
-		if id == userID || seen[id] {
-			continue
-		}
-		seen[id] = true
-		var exists int
-		if err = tx.QueryRowContext(ctx, "SELECT 1 FROM users WHERE id=? AND disabled=0", id).Scan(&exists); err != nil {
-			return fmt.Errorf("用户 %d 不存在或已禁用", id)
-		}
-		if _, err = tx.ExecContext(ctx, "INSERT INTO group_members(group_id,user_id) VALUES(?,?)", groupID, id); err != nil {
+	return s.withTx(ctx, func(tx *sql.Tx) error {
+		if _, err = tx.ExecContext(ctx, "DELETE FROM group_members WHERE group_id=?", groupID); err != nil {
 			return err
 		}
-	}
-	return tx.Commit()
-}
-func SortGroups(groups []Group) {
-	sort.SliceStable(groups, func(i, j int) bool { return groups[i].SortKey < groups[j].SortKey })
+		seen := map[int64]bool{}
+		for _, id := range ids {
+			if id == userID || seen[id] {
+				continue
+			}
+			seen[id] = true
+			var exists int
+			if err = tx.QueryRowContext(ctx, "SELECT 1 FROM users WHERE id=? AND disabled=0", id).Scan(&exists); err != nil {
+				return fmt.Errorf("用户 %d 不存在或已禁用", id)
+			}
+			if _, err = tx.ExecContext(ctx, "INSERT INTO group_members(group_id,user_id) VALUES(?,?)", groupID, id); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }

@@ -98,27 +98,22 @@ func (s *Server) preferences(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var prefs store.Preferences
-	if !decodeJSON(w, r, &prefs) {
+	var payload map[string]any
+	if !decodeJSON(w, r, &payload) {
 		return
 	}
-	if view, ok := prefs["card_view"].(string); ok && view != "detail" && view != "compact" && view != "icon" {
-		errorResponse(w, 400, "invalid", "卡片显示方式无效")
+	// 偏好按完整 schema 校验：缺失字段补默认值，未知字段和错误类型直接拒绝。
+	normalized, err := store.NormalizePreferences(payload)
+	if err != nil {
+		errorResponse(w, 400, "invalid", err.Error())
 		return
 	}
-	if accent, ok := prefs["accent"].(string); ok {
-		switch accent {
-		case "blue", "violet", "green", "orange", "rose":
-		default:
-			errorResponse(w, 400, "invalid", "强调色无效")
-			return
-		}
-	}
-	if err := s.store.UpdatePreferences(r.Context(), u.ID, prefs); err != nil {
+	saved, err := s.store.UpdatePreferences(r.Context(), u.ID, normalized)
+	if err != nil {
 		writeError(w, err)
 		return
 	}
-	u.Preferences = prefs
+	u.Preferences = saved
 	jsonResponse(w, http.StatusOK, u)
 }
 func (s *Server) profile(w http.ResponseWriter, r *http.Request) {

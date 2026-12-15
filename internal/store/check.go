@@ -43,7 +43,7 @@ func CheckLinks(ctx context.Context, s *Store, userID int64, progress func(Link)
 				} else {
 					state = "unreachable"
 				}
-				_ = s.UpdateCheckState(context.Background(), link.ID, state)
+				_ = s.UpdateCheckState(ctx, link.ID, state)
 				link.CheckState = state
 				if progress != nil {
 					progress(link)

@@ -1,7 +1,6 @@
 package api
 
 import (
-	"context"
 	"net/http"
 
 	"navi/internal/store"
@@ -179,7 +178,7 @@ func (s *Server) createLink(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	s.queueFetch(link)
+	link = s.afterWrite(r.Context(), u.ID, link)
 	jsonResponse(w, 201, map[string]any{"link": link, "duplicates": duplicates})
 }
 func (s *Server) batchLinks(w http.ResponseWriter, r *http.Request) {
@@ -200,8 +199,8 @@ func (s *Server) batchLinks(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	for _, link := range links {
-		s.queueFetch(link)
+	for i, link := range links {
+		links[i] = s.afterWrite(r.Context(), u.ID, link)
 	}
 	jsonResponse(w, 201, links)
 }
@@ -224,7 +223,7 @@ func (s *Server) patchLink(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	s.queueFetch(link)
+	link = s.afterWrite(r.Context(), u.ID, link)
 	jsonResponse(w, 200, link)
 }
 func (s *Server) deleteLink(w http.ResponseWriter, r *http.Request) {
@@ -301,6 +300,27 @@ func (s *Server) orderLinks(w http.ResponseWriter, r *http.Request) {
 	}
 	jsonResponse(w, 200, map[string]bool{"ok": true})
 }
+
+// moveLink 在单个事务内完成卡片跨组移动与两端排序，避免多次请求部分失败。
+func (s *Server) moveLink(w http.ResponseWriter, r *http.Request) {
+	u, ok := s.currentUser(w, r)
+	if !ok {
+		return
+	}
+	var input struct {
+		LinkID      int64 `json:"link_id"`
+		GroupID     int64 `json:"group_id"`
+		TargetIndex int   `json:"target_index"`
+	}
+	if !decodeJSON(w, r, &input) {
+		return
+	}
+	if err := s.store.MoveLink(r.Context(), u.ID, input.LinkID, input.GroupID, input.TargetIndex); err != nil {
+		writeError(w, err)
+		return
+	}
+	jsonResponse(w, 200, map[string]bool{"ok": true})
+}
 func (s *Server) visit(w http.ResponseWriter, r *http.Request) {
 	u, ok := s.currentUser(w, r)
 	if !ok {
@@ -338,7 +358,7 @@ func (s *Server) saveShared(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	s.queueFetch(link)
+	link = s.afterWrite(r.Context(), u.ID, link)
 	jsonResponse(w, 201, link)
 }
 func (s *Server) checkLinks(w http.ResponseWriter, r *http.Request) {
@@ -348,15 +368,26 @@ func (s *Server) checkLinks(w http.ResponseWriter, r *http.Request) {
 	}
 	s.checkMu.Lock()
 	if status := s.checks[u.ID]; status != nil && status.Running {
+		snapshot := *status
 		s.checkMu.Unlock()
-		jsonResponse(w, 202, status)
+		jsonResponse(w, 202, snapshot)
 		return
 	}
 	status := &CheckStatus{Running: true}
 	s.checks[u.ID] = status
+	snapshot := *status
 	s.checkMu.Unlock()
+	taskCtx, allowed := s.store.BeginTask()
+	if !allowed {
+		s.checkMu.Lock()
+		delete(s.checks, u.ID)
+		s.checkMu.Unlock()
+		errorResponse(w, http.StatusServiceUnavailable, "busy", "服务器正在恢复数据，请稍后重试")
+		return
+	}
 	go func() {
-		total, failed, _ := store.CheckLinks(context.Background(), s.store, u.ID, nil)
+		defer s.store.EndTask()
+		total, failed, _ := store.CheckLinks(taskCtx, s.store, u.ID, nil)
 		s.checkMu.Lock()
 		status.Total = total
 		status.Failed = failed
@@ -364,7 +395,7 @@ func (s *Server) checkLinks(w http.ResponseWriter, r *http.Request) {
 		status.CompletedAt = store.Now()
 		s.checkMu.Unlock()
 	}()
-	jsonResponse(w, 202, status)
+	jsonResponse(w, 202, snapshot)
 }
 func (s *Server) checkStatus(w http.ResponseWriter, r *http.Request) {
 	u, ok := s.currentUser(w, r)
@@ -404,11 +435,9 @@ func (s *Server) restoreTrash(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &input) {
 		return
 	}
-	for _, id := range input.IDs {
-		if err := s.store.RestoreTrash(r.Context(), u.ID, id, input.Kind); err != nil {
-			writeError(w, err)
-			return
-		}
+	if err := s.store.RestoreTrashBatch(r.Context(), u.ID, input.IDs, input.Kind); err != nil {
+		writeError(w, err)
+		return
 	}
 	jsonResponse(w, 200, map[string]bool{"ok": true})
 }
@@ -424,11 +453,9 @@ func (s *Server) purgeTrash(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &input) {
 		return
 	}
-	for _, id := range input.IDs {
-		if err := s.store.PurgeTrash(r.Context(), u.ID, id, input.Kind); err != nil {
-			writeError(w, err)
-			return
-		}
+	if err := s.store.PurgeTrashBatch(r.Context(), u.ID, input.IDs, input.Kind); err != nil {
+		writeError(w, err)
+		return
 	}
 	jsonResponse(w, 200, map[string]bool{"ok": true})
 }

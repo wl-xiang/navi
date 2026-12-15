@@ -11,8 +11,18 @@ import (
 	"path/filepath"
 	"strings"
 
+	"navi/internal/auth"
 	"navi/internal/favicon"
 )
+
+// NewFetchToken 生成一次图标抓取的代号，用于识别过期请求。
+func NewFetchToken() string {
+	token, err := auth.RandomToken()
+	if err != nil {
+		return Now()
+	}
+	return token
+}
 
 func (s *Store) SaveIcon(ctx context.Context, data []byte, contentType string) (string, error) {
 	s.mu.Lock()
@@ -64,7 +74,18 @@ func (s *Store) Icon(ctx context.Context, hash string) ([]byte, string, error) {
 	}
 	return data, kind, err
 }
-func (s *Store) UpdateFetchedIcon(ctx context.Context, linkID int64, title string, data []byte, contentType string) error {
+
+// BeginFetch 登记一次图标抓取；后续写入必须携带同一代号，过期请求会被忽略。
+func (s *Store) BeginFetch(ctx context.Context, linkID int64, token, url, iconKey string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	// 同时校验网址与图标来源，用户在排队期间改动卡片时本次抓取自动作废。
+	_, err := s.db.ExecContext(ctx, "UPDATE links SET fetch_state='pending',fetch_token=?,updated_at=? WHERE id=? AND url=? AND icon_key=?", token, Now(), linkID, url, iconKey)
+	return err
+}
+
+// UpdateFetchedIcon 写入抓取结果，仅当代号仍然匹配时生效。
+func (s *Store) UpdateFetchedIcon(ctx context.Context, linkID int64, token, title string, data []byte, contentType string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	hash := ""
@@ -77,16 +98,26 @@ func (s *Store) UpdateFetchedIcon(ctx context.Context, linkID int64, title strin
 		}
 	}
 	if title != "" {
-		_, err = s.db.ExecContext(ctx, "UPDATE links SET title=CASE WHEN title=host THEN ? ELSE title END,icon_source=?,icon_key=?,fetch_state=?,updated_at=? WHERE id=?", title, source, hash, "done", Now(), linkID)
+		_, err = s.db.ExecContext(ctx, "UPDATE links SET title=CASE WHEN title=host THEN ? ELSE title END,icon_source=?,icon_key=?,fetch_state='done',fetch_token='',updated_at=? WHERE id=? AND fetch_token=?", title, source, hash, Now(), linkID, token)
 	} else {
-		_, err = s.db.ExecContext(ctx, "UPDATE links SET icon_source=?,icon_key=?,fetch_state=?,updated_at=? WHERE id=?", source, hash, "done", Now(), linkID)
+		_, err = s.db.ExecContext(ctx, "UPDATE links SET icon_source=?,icon_key=?,fetch_state='done',fetch_token='',updated_at=? WHERE id=? AND fetch_token=?", source, hash, Now(), linkID, token)
 	}
 	return err
 }
-func (s *Store) MarkFetchFailed(ctx context.Context, linkID int64) error {
+
+// MarkFetchFailed 标记抓取失败，同样要求代号匹配，避免旧请求覆盖新状态。
+func (s *Store) MarkFetchFailed(ctx context.Context, linkID int64, token string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_, err := s.db.ExecContext(ctx, "UPDATE links SET icon_source='letter',icon_key='',fetch_state='failed',updated_at=? WHERE id=?", Now(), linkID)
+	_, err := s.db.ExecContext(ctx, "UPDATE links SET icon_source='letter',icon_key='',fetch_state='failed',fetch_token='',updated_at=? WHERE id=? AND fetch_token=?", Now(), linkID, token)
+	return err
+}
+
+// MarkFetchSkipped 在关闭后台抓取时，把等待抓取的卡片直接落到可用状态。
+func (s *Store) MarkFetchSkipped(ctx context.Context, linkID int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.db.ExecContext(ctx, "UPDATE links SET icon_source='letter',icon_key='',fetch_state='done',fetch_token='',updated_at=? WHERE id=? AND fetch_state='pending'", Now(), linkID)
 	return err
 }
 

@@ -1,17 +1,9 @@
 package store
 
-import "encoding/json"
-
 type Preferences map[string]any
 
 func DefaultPreferences() Preferences {
 	return Preferences{"card_view": "detail", "accent": "blue", "collapsed_groups": []int64{}, "hidden_shared_groups": []int64{}, "background": "", "show_frequent": true, "show_recent": true, "dismiss_default_password": false, "radius": 16}
-}
-
-func ParsePreferences(raw string) Preferences {
-	result := DefaultPreferences()
-	_ = json.Unmarshal([]byte(raw), &result)
-	return result
 }
 
 type User struct {
@@ -32,6 +24,24 @@ func (u User) Name() string {
 	return u.Username
 }
 
+// UserSummary 是对外暴露的最小用户信息：公开页、用户搜索和成员列表只返回这三个字段。
+type UserSummary struct {
+	ID          int64  `json:"id"`
+	Username    string `json:"username"`
+	DisplayName string `json:"display_name"`
+}
+
+func (u UserSummary) Name() string {
+	if u.DisplayName != "" {
+		return u.DisplayName
+	}
+	return u.Username
+}
+
+func (u User) Summary() UserSummary {
+	return UserSummary{ID: u.ID, Username: u.Username, DisplayName: u.DisplayName}
+}
+
 type Group struct {
 	ID        int64   `json:"id"`
 	UserID    int64   `json:"user_id"`
@@ -50,9 +60,9 @@ type Group struct {
 }
 
 type SharedGroup struct {
-	Group Group  `json:"group"`
-	Owner User   `json:"owner"`
-	Links []Link `json:"links"`
+	Group Group       `json:"group"`
+	Owner UserSummary `json:"owner"`
+	Links []Link      `json:"links"`
 }
 
 type Link struct {
@@ -82,6 +92,8 @@ type Link struct {
 	UpdatedAt    string `json:"updated_at"`
 	Shared       bool   `json:"shared,omitempty"`
 	GroupName    string `json:"group_name,omitempty"`
+	// FetchToken 是一次图标抓取的代号，仅用于服务端丢弃过期结果。
+	FetchToken string `json:"-"`
 }
 
 type TrashItem struct {
@@ -102,14 +114,22 @@ type SiteSettings struct {
 }
 
 type PublicGroup struct {
-	Group Group  `json:"group"`
-	Owner User   `json:"owner"`
-	Links []Link `json:"links"`
+	Group Group       `json:"group"`
+	Owner UserSummary `json:"owner"`
+	Links []Link      `json:"links"`
 }
+
+// PublicPreferences 是公开页允许读取的站点外观偏好，其余个人偏好不下发。
+type PublicPreferences struct {
+	Accent     string `json:"accent"`
+	Radius     int    `json:"radius"`
+	Background string `json:"background"`
+}
+
 type PublicData struct {
-	Groups      []PublicGroup `json:"groups"`
-	Settings    SiteSettings  `json:"settings"`
-	Preferences Preferences   `json:"preferences"`
+	Groups      []PublicGroup     `json:"groups"`
+	Settings    SiteSettings      `json:"settings"`
+	Preferences PublicPreferences `json:"preferences"`
 }
 
 type LinkInput struct {

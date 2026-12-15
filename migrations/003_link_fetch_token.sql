@@ -1,0 +1,1 @@
+ALTER TABLE links ADD COLUMN fetch_token TEXT NOT NULL DEFAULT '';

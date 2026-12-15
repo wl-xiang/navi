@@ -53,8 +53,15 @@ func (s *Store) ExportJSON(ctx context.Context, userID int64) ([]byte, error) {
 	data := ExportData{Version: 1, Groups: []ExportGroup{}, Links: []ExportLink{}}
 	for rows.Next() {
 		var g ExportGroup
-		_ = rows.Scan(&g.ID, &g.Name, &g.ParentID, &g.SortKey, &g.Columns, &g.SortMode)
+		if err = rows.Scan(&g.ID, &g.Name, &g.ParentID, &g.SortKey, &g.Columns, &g.SortMode); err != nil {
+			rows.Close()
+			return nil, err
+		}
 		data.Groups = append(data.Groups, g)
+	}
+	if err = rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
 	}
 	rows.Close()
 	rows, err = s.db.QueryContext(ctx, "SELECT group_id,title,url,alt_url,remark,visibility,icon_source,icon_key,sort_key FROM links WHERE user_id=? AND deleted_at='' ORDER BY group_id,sort_key,id", userID)
@@ -63,8 +70,15 @@ func (s *Store) ExportJSON(ctx context.Context, userID int64) ([]byte, error) {
 	}
 	for rows.Next() {
 		var l ExportLink
-		_ = rows.Scan(&l.GroupID, &l.Title, &l.URL, &l.AltURL, &l.Remark, &l.Visibility, &l.IconSource, &l.IconKey, &l.SortKey)
+		if err = rows.Scan(&l.GroupID, &l.Title, &l.URL, &l.AltURL, &l.Remark, &l.Visibility, &l.IconSource, &l.IconKey, &l.SortKey); err != nil {
+			rows.Close()
+			return nil, err
+		}
 		data.Links = append(data.Links, l)
+	}
+	if err = rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
 	}
 	rows.Close()
 	return json.MarshalIndent(data, "", "  ")
@@ -224,137 +238,135 @@ func (s *Store) Import(ctx context.Context, userID int64, data []byte) (ImportRe
 	}
 	return s.importBookmarks(ctx, userID, nodes[0])
 }
-
 func (s *Store) importJSON(ctx context.Context, userID int64, data ExportData) (ImportResult, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return ImportResult{}, err
-	}
-	defer tx.Rollback()
-	mapping := map[int64]int64{}
 	result := ImportResult{}
-	pending := append([]ExportGroup(nil), data.Groups...)
-	for round := 0; len(pending) > 0 && round <= len(data.Groups)+1; round++ {
-		next := []ExportGroup{}
-		for _, g := range pending {
-			parent := int64(0)
-			if g.ParentID != 0 {
-				mapped, ok := mapping[g.ParentID]
-				if !ok {
-					next = append(next, g)
-					continue
+	err := s.withTx(ctx, func(tx *sql.Tx) error {
+		mapping := map[int64]int64{}
+		pending := append([]ExportGroup(nil), data.Groups...)
+		for round := 0; len(pending) > 0 && round <= len(data.Groups)+1; round++ {
+			next := []ExportGroup{}
+			for _, g := range pending {
+				parent := int64(0)
+				if g.ParentID != 0 {
+					mapped, ok := mapping[g.ParentID]
+					if !ok {
+						next = append(next, g)
+						continue
+					}
+					parent = mapped
 				}
-				parent = mapped
+				id, created, err := ensureImportGroup(ctx, tx, userID, g.Name, parent, g.SortKey, g.Columns, g.SortMode)
+				if err != nil {
+					return err
+				}
+				mapping[g.ID] = id
+				if created {
+					result.Groups++
+				}
 			}
-			id, created, err := ensureImportGroup(ctx, tx, userID, g.Name, parent, g.SortKey, g.Columns, g.SortMode)
-			if err != nil {
-				return result, err
+			pending = next
+		}
+		if len(pending) > 0 {
+			return fmt.Errorf("分组层级无效")
+		}
+		for _, item := range data.Links {
+			groupID, ok := mapping[item.GroupID]
+			if !ok {
+				var ungrouped int64
+				if err := tx.QueryRowContext(ctx, "SELECT id FROM groups WHERE user_id=? AND name='未分组'", userID).Scan(&ungrouped); err != nil {
+					return err
+				}
+				groupID = ungrouped
 			}
-			mapping[g.ID] = id
-			if created {
-				result.Groups++
-			}
-		}
-		pending = next
-	}
-	if len(pending) > 0 {
-		return result, fmt.Errorf("分组层级无效")
-	}
-	for _, item := range data.Links {
-		groupID, ok := mapping[item.GroupID]
-		if !ok {
-			var ungrouped int64
-			if err = tx.QueryRowContext(ctx, "SELECT id FROM groups WHERE user_id=? AND name='未分组'", userID).Scan(&ungrouped); err != nil {
-				return result, err
-			}
-			groupID = ungrouped
-		}
-		created, err := importOneLink(ctx, tx, userID, groupID, item)
-		if err != nil {
-			return result, err
-		}
-		if created {
-			result.Links++
-		} else {
-			result.Skipped++
-		}
-	}
-	return result, tx.Commit()
-}
-func (s *Store) importBookmarks(ctx context.Context, userID int64, root importNode) (ImportResult, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return ImportResult{}, err
-	}
-	defer tx.Rollback()
-	result := ImportResult{}
-	var add func(importNode, int64, int) error
-	add = func(node importNode, parent int64, depth int) error {
-		for _, g := range node.Groups {
-			id, created, err := ensureImportGroup(ctx, tx, userID, g.Name, parent, int64((result.Groups+1)*1024), 0, "manual")
+			created, err := importOneLink(ctx, tx, userID, groupID, item)
 			if err != nil {
 				return err
 			}
 			if created {
-				result.Groups++
-			}
-			if depth < 2 {
-				if err = add(g, id, depth+1); err != nil {
-					return err
-				}
-			} else {
-				var merge func(importNode) error
-				merge = func(n importNode) error {
-					for _, item := range n.Links {
-						ok, err := importOneLink(ctx, tx, userID, id, item)
-						if err != nil {
-							return err
-						}
-						if ok {
-							result.Links++
-						} else {
-							result.Skipped++
-						}
-					}
-					for _, child := range n.Groups {
-						if err = merge(child); err != nil {
-							return err
-						}
-					}
-					return nil
-				}
-				if err = merge(g); err != nil {
-					return err
-				}
-			}
-		}
-		for _, item := range node.Links {
-			linkGroup := parent
-			if linkGroup == 0 {
-				if err = tx.QueryRowContext(ctx, "SELECT id FROM groups WHERE user_id=? AND name='未分组'", userID).Scan(&linkGroup); err != nil {
-					return err
-				}
-			}
-			ok, err := importOneLink(ctx, tx, userID, linkGroup, item)
-			if err != nil {
-				return err
-			}
-			if ok {
 				result.Links++
 			} else {
 				result.Skipped++
 			}
 		}
 		return nil
+	})
+	if err != nil {
+		return ImportResult{}, err
 	}
-	if err = add(root, 0, 1); err != nil {
-		return result, err
+	return result, nil
+}
+func (s *Store) importBookmarks(ctx context.Context, userID int64, root importNode) (ImportResult, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	result := ImportResult{}
+	err := s.withTx(ctx, func(tx *sql.Tx) error {
+		var add func(importNode, int64, int) error
+		add = func(node importNode, parent int64, depth int) error {
+			for _, g := range node.Groups {
+				id, created, err := ensureImportGroup(ctx, tx, userID, g.Name, parent, int64((result.Groups+1)*1024), 0, "manual")
+				if err != nil {
+					return err
+				}
+				if created {
+					result.Groups++
+				}
+				if depth < 2 {
+					if err = add(g, id, depth+1); err != nil {
+						return err
+					}
+				} else {
+					var merge func(importNode) error
+					merge = func(n importNode) error {
+						for _, item := range n.Links {
+							ok, err := importOneLink(ctx, tx, userID, id, item)
+							if err != nil {
+								return err
+							}
+							if ok {
+								result.Links++
+							} else {
+								result.Skipped++
+							}
+						}
+						for _, child := range n.Groups {
+							if err = merge(child); err != nil {
+								return err
+							}
+						}
+						return nil
+					}
+					if err = merge(g); err != nil {
+						return err
+					}
+				}
+			}
+			for _, item := range node.Links {
+				linkGroup := parent
+				if linkGroup == 0 {
+					if err := tx.QueryRowContext(ctx, "SELECT id FROM groups WHERE user_id=? AND name='未分组'", userID).Scan(&linkGroup); err != nil {
+						return err
+					}
+				}
+				ok, err := importOneLink(ctx, tx, userID, linkGroup, item)
+				if err != nil {
+					return err
+				}
+				if ok {
+					result.Links++
+				} else {
+					result.Skipped++
+				}
+			}
+			return nil
+		}
+		return add(root, 0, 1)
+	})
+	if err != nil {
+		return ImportResult{}, err
 	}
-	return result, tx.Commit()
+	return result, nil
 }
 func ensureImportGroup(ctx context.Context, tx *sql.Tx, userID int64, name string, parent, sortKey int64, columns int, mode string) (int64, bool, error) {
 	name = strings.TrimSpace(name)
@@ -365,6 +377,9 @@ func ensureImportGroup(ctx context.Context, tx *sql.Tx, userID int64, name strin
 	err := tx.QueryRowContext(ctx, "SELECT id FROM groups WHERE user_id=? AND name=? AND parent_id=? AND deleted_at=''", userID, name, parent).Scan(&id)
 	if err == nil {
 		return id, false, nil
+	}
+	if err != sql.ErrNoRows {
+		return 0, false, err
 	}
 	if mode != "name" && mode != "clicks" && mode != "recent" {
 		mode = "manual"
@@ -380,10 +395,32 @@ func ensureImportGroup(ctx context.Context, tx *sql.Tx, userID int64, name strin
 	id, _ = result.LastInsertId()
 	return id, true, nil
 }
+
+// importOneLink 复用与正常创建一致的卡片校验，导入不再是绕过业务规则的旁路。
 func importOneLink(ctx context.Context, tx *sql.Tx, userID, groupID int64, item ExportLink) (bool, error) {
-	info, err := ParseLinkURLs(item.URL, item.AltURL)
+	source := item.IconSource
+	key := item.IconKey
+	switch {
+	case source == "library" && strings.HasPrefix(key, "lib:"):
+	case source == "letter" || source == "title":
+		key = ""
+	default:
+		// 上传图标与外链图标无法随个人 JSON 迁移，统一降级为自动抓取。
+		source, key = "auto", ""
+	}
+	input := LinkInput{GroupID: groupID, Title: item.Title, URL: item.URL, AltURL: item.AltURL, Remark: item.Remark, Visibility: item.Visibility, IconSource: source, IconKey: key}
+	input, info, err := validateLinkInput(input)
 	if err != nil {
 		return false, err
+	}
+	if input.Visibility == "grouped" {
+		var groupName string
+		if err = tx.QueryRowContext(ctx, "SELECT name FROM groups WHERE id=?", groupID).Scan(&groupName); err != nil {
+			return false, err
+		}
+		if groupName == "未分组" {
+			return false, fmt.Errorf("未分组中的卡片不能设为分组可见")
+		}
 	}
 	var existing int
 	err = tx.QueryRowContext(ctx, "SELECT 1 FROM links WHERE user_id=? AND url=? AND deleted_at='' LIMIT 1", userID, info.URL).Scan(&existing)
@@ -393,38 +430,16 @@ func importOneLink(ctx context.Context, tx *sql.Tx, userID, groupID int64, item 
 	if err != sql.ErrNoRows {
 		return false, err
 	}
-	title := strings.TrimSpace(item.Title)
-	if title == "" {
-		title = info.Host
-	}
-	visibility := item.Visibility
-	if visibility == "" {
-		visibility = "private"
-	}
-	if visibility != "private" && visibility != "public" && visibility != "grouped" {
-		return false, fmt.Errorf("卡片可见范围无效")
-	}
-	source := item.IconSource
-	key := item.IconKey
-	switch {
-	case source == "library" && strings.HasPrefix(key, "lib:"):
-	case source == "letter" || source == "title":
-		key = ""
-	default:
-		source, key = "auto", ""
-	}
 	fetchState := "pending"
-	if source == "library" || source == "letter" || source == "title" {
+	if input.IconSource == "library" || input.IconSource == "letter" || input.IconSource == "title" {
 		fetchState = "done"
 	}
-	var max sql.NullInt64
-	_ = tx.QueryRowContext(ctx, "SELECT max(sort_key) FROM links WHERE user_id=? AND group_id=?", userID, groupID).Scan(&max)
-	sortKey := int64(1024)
-	if max.Valid {
-		sortKey = max.Int64 + 1024
+	sortKey, err := nextSortKey(ctx, tx, userID, groupID)
+	if err != nil {
+		return false, err
 	}
 	now := Now()
-	_, err = tx.ExecContext(ctx, "INSERT INTO links(user_id,group_id,title,url,alt_url,origin,host,domain,remark,visibility,icon_source,icon_key,fetch_state,sort_key,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", userID, groupID, title, info.URL, info.AltURL, info.Origin, info.Host, info.Domain, item.Remark, visibility, source, key, fetchState, sortKey, now, now)
+	_, err = tx.ExecContext(ctx, "INSERT INTO links(user_id,group_id,title,url,alt_url,origin,host,domain,remark,visibility,icon_source,icon_key,fetch_state,sort_key,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", userID, groupID, input.Title, info.URL, info.AltURL, info.Origin, info.Host, info.Domain, input.Remark, input.Visibility, input.IconSource, input.IconKey, fetchState, sortKey, now, now)
 	if err != nil {
 		return false, err
 	}

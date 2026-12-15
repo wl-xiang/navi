@@ -153,19 +153,21 @@ func (s *Store) ListUsers(ctx context.Context) ([]User, error) {
 	}
 	return result, rows.Err()
 }
-func (s *Store) SearchUsers(ctx context.Context, query string) ([]User, error) {
+
+// SearchUsers 只返回公开的用户信息，避免把偏好、角色等内部字段暴露给其他登录用户。
+func (s *Store) SearchUsers(ctx context.Context, query string) ([]UserSummary, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	pattern := "%" + strings.TrimSpace(query) + "%"
-	rows, err := s.db.QueryContext(ctx, "SELECT "+userColumns+" FROM users WHERE disabled=0 AND (username LIKE ? OR display_name LIKE ?) ORDER BY username LIMIT 20", pattern, pattern)
+	rows, err := s.db.QueryContext(ctx, "SELECT id,username,display_name FROM users WHERE disabled=0 AND (username LIKE ? OR display_name LIKE ?) ORDER BY username LIMIT 20", pattern, pattern)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	result := []User{}
+	result := []UserSummary{}
 	for rows.Next() {
-		u, e := scanUser(rows)
-		if e != nil {
+		var u UserSummary
+		if e := rows.Scan(&u.ID, &u.Username, &u.DisplayName); e != nil {
 			return nil, e
 		}
 		result = append(result, u)
@@ -229,15 +231,23 @@ func (s *Store) UpdateProfile(ctx context.Context, userID int64, name string) er
 	_, err := s.db.ExecContext(ctx, "UPDATE users SET display_name=? WHERE id=?", strings.TrimSpace(name), userID)
 	return err
 }
-func (s *Store) UpdatePreferences(ctx context.Context, userID int64, prefs Preferences) error {
+
+// UpdatePreferences 保存前先做一次完整校验与规范化，非法值不会落库。
+func (s *Store) UpdatePreferences(ctx context.Context, userID int64, prefs map[string]any) (Preferences, error) {
+	normalized, err := NormalizePreferences(prefs)
+	if err != nil {
+		return nil, err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	raw, err := json.Marshal(prefs)
+	raw, err := json.Marshal(normalized)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	_, err = s.db.ExecContext(ctx, "UPDATE users SET preferences=? WHERE id=?", string(raw), userID)
-	return err
+	if _, err = s.db.ExecContext(ctx, "UPDATE users SET preferences=? WHERE id=?", string(raw), userID); err != nil {
+		return nil, err
+	}
+	return normalized, nil
 }
 func (s *Store) SetUserState(ctx context.Context, id int64, disabled *bool, newPassword string) error {
 	s.mu.Lock()

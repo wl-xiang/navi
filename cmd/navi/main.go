@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -55,6 +56,9 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	if err = setupLogging(cfg.LogLevel); err != nil {
+		return err
+	}
 	s, err := store.Open(cfg.DataDir)
 	if err != nil {
 		return err
@@ -94,6 +98,17 @@ func run() error {
 	}
 	return nil
 }
+
+// setupLogging 让 NAVI_LOG_LEVEL 真正生效，非法级别在启动阶段就会报错。
+func setupLogging(level string) error {
+	var parsed slog.Level
+	if err := parsed.UnmarshalText([]byte(strings.ToLower(level))); err != nil {
+		return fmt.Errorf("日志级别无效：%s", level)
+	}
+	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: parsed})))
+	return nil
+}
+
 func gzipFile(path string) error {
 	data, err := os.ReadFile(path)
 	if err != nil {

@@ -3,6 +3,7 @@ package api
 import (
 	"io"
 	"net/http"
+	"os"
 	"strings"
 
 	"navi/internal/iconlib"
@@ -50,6 +51,11 @@ func (s *Server) uploadLinkIcon(w http.ResponseWriter, r *http.Request) {
 	}
 	id, err := pathID(r)
 	if err != nil {
+		writeError(w, store.ErrNotFound)
+		return
+	}
+	// 先确认卡片归属，再保存文件，避免失败请求留下无引用图标。
+	if _, err = s.store.Link(r.Context(), u.ID, id); err != nil {
 		writeError(w, store.ErrNotFound)
 		return
 	}
@@ -221,14 +227,25 @@ func (s *Server) backup(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.admin(w, r); !ok {
 		return
 	}
-	data, err := s.store.Backup(r.Context())
+	// 先写到临时文件再回传，避免大站点把整个备份读进内存，也能在出错时返回错误。
+	temp, err := os.CreateTemp("", "navi-backup-*.zip")
 	if err != nil {
+		writeError(w, err)
+		return
+	}
+	defer os.Remove(temp.Name())
+	defer temp.Close()
+	if err = s.store.BackupTo(r.Context(), temp); err != nil {
+		writeError(w, err)
+		return
+	}
+	if _, err = temp.Seek(0, io.SeekStart); err != nil {
 		writeError(w, err)
 		return
 	}
 	downloadName(w, "navi-backup.zip")
 	w.Header().Set("Content-Type", "application/zip")
-	_, _ = w.Write(data)
+	_, _ = io.Copy(w, temp)
 }
 func (s *Server) restore(w http.ResponseWriter, r *http.Request) {
 	u, ok := s.admin(w, r)
@@ -249,12 +266,29 @@ func (s *Server) restore(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer file.Close()
-	data, err := io.ReadAll(io.LimitReader(file, 512*1024*1024+1))
+	// 备份先落到磁盘再恢复，避免大文件占用内存。
+	temp, err := os.CreateTemp("", "navi-restore-*.zip")
 	if err != nil {
 		writeError(w, err)
 		return
 	}
-	if restoreErr := s.store.Restore(r.Context(), data); restoreErr != nil {
+	tempPath := temp.Name()
+	defer os.Remove(tempPath)
+	written, copyErr := io.Copy(temp, io.LimitReader(file, 512*1024*1024+1))
+	closeErr := temp.Close()
+	if copyErr != nil {
+		writeError(w, copyErr)
+		return
+	}
+	if closeErr != nil {
+		writeError(w, closeErr)
+		return
+	}
+	if written > 512*1024*1024 {
+		errorResponse(w, http.StatusRequestEntityTooLarge, "too_large", "备份文件过大")
+		return
+	}
+	if restoreErr := s.store.RestoreFile(r.Context(), tempPath); restoreErr != nil {
 		writeError(w, restoreErr)
 		return
 	}
