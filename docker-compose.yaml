@@ -1,0 +1,52 @@
+# navi 离线导航站：docker compose up -d
+#
+# 常用环境变量（均可用同名 .env 文件覆盖）：
+#   NAVI_ADMIN_PASSWORD  首次初始化管理员密码，仅在数据库为空时生效
+#   NAVI_SESSION_HOURS   会话时长（小时），默认 168
+#   NAVI_ICON_FETCH      是否后台抓取标题与图标，默认 true
+#   NAVI_LOG_LEVEL       日志级别 debug/info/warn/error，默认 info
+#   NAVI_PORT            容器内监听端口，默认 8080
+#   NAVI_BIND            宿主机绑定地址，默认 0.0.0.0
+
+name: navi
+
+services:
+  navi:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        VERSION: ${NAVI_VERSION:-dev}
+        COMMIT: ${NAVI_COMMIT:-unknown}
+        # 无法直连 proxy.golang.org 时，导出 GOPROXY=https://goproxy.cn,direct 即可。
+        GOPROXY: ${GOPROXY:-https://proxy.golang.org,direct}
+    image: navi:${NAVI_VERSION:-dev}
+    container_name: navi
+    restart: unless-stopped
+    ports:
+      - "${NAVI_BIND:-0.0.0.0}:${NAVI_PORT:-8080}:${NAVI_PORT:-8080}"
+    environment:
+      NAVI_DATA_DIR: /data
+      NAVI_PORT: "${NAVI_PORT:-8080}"
+      # 容器内必须监听所有网卡，否则宿主端口映射无法访问。
+      NAVI_REMOTE: "true"
+      NAVI_SESSION_HOURS: "${NAVI_SESSION_HOURS:-168}"
+      NAVI_ICON_FETCH: "${NAVI_ICON_FETCH:-true}"
+      NAVI_LOG_LEVEL: "${NAVI_LOG_LEVEL:-info}"
+      NAVI_ADMIN_PASSWORD: "${NAVI_ADMIN_PASSWORD:-admin1234}"
+      TZ: "${TZ:-Asia/Shanghai}"
+    volumes:
+      # 命名卷继承镜像内 /data 的属主，非 root 用户可直接写入。
+      - navi-data:/data
+      # 如需把数据放在宿主机指定目录，改用绑定挂载并先执行：
+      #   mkdir -p ./data && sudo chown 10001:10001 ./data
+      # - ./data:/data
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O-", "http://127.0.0.1:${NAVI_PORT:-8080}/healthz"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  navi-data:

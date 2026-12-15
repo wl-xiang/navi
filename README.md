@@ -21,6 +21,32 @@ navi --remote --port 8080
 
 不加 `--remote` 时只监听 `127.0.0.1`。数据目录默认为可执行文件同级的 `data/`（`data/navi.db`，上传文件在 `data/files/`），与启动时的工作目录无关；需要改变位置时用 `--data-dir` 或 `NAVI_DATA_DIR` 指定。首次初始化会添加百度、微软Bing Search、Google Search 三张私有样例卡片，不访问互联网，也不会重复插入。
 
+## Docker
+
+镜像是多阶段构建：Node 22 打包前端单文件 → Go 静态编译（`CGO_ENABLED=0`）→ Alpine 运行阶段，使用固定 uid/gid `10001` 的非 root 用户，数据目录为 `/data`。
+
+```sh
+docker build -t navi:latest .
+docker run -d --name navi -p 8080:8080 -v navi-data:/data navi:latest
+```
+
+或使用仓库自带的 Compose 文件：
+
+```sh
+docker compose up -d
+docker compose logs -f
+```
+
+Compose 用命名卷 `navi-data` 保存数据库与上传文件，容器内可直接写入。若要把数据放到宿主机指定目录，改为绑定挂载并先执行 `mkdir -p ./data && sudo chown 10001:10001 ./data`。
+
+网络无法直连 `proxy.golang.org` 时，用构建参数覆盖 Go 模块代理：
+
+```sh
+docker build -t navi:latest --build-arg GOPROXY=https://goproxy.cn,direct .
+```
+
+容器内默认监听所有网卡（`NAVI_REMOTE=true`），否则宿主端口映射无法访问；容器内可用的环境变量与下方[配置](#配置)一致。
+
 ## 功能
 
 - 多用户、管理员用户管理、argon2id 密码、7 天自动续期会话；右上角账号菜单可直达用户、网站和备份管理。
@@ -48,6 +74,8 @@ make build-all  # linux/arm64、linux/amd64、windows/amd64
 ```
 
 前端使用 Vite 单文件插件生成 `web/dist/index.html`，复制到 `internal/web/dist/` 并生成 gzip，再由 `go:embed` 内嵌。单独编译 Go 且尚未构建前端时，程序显示构建提示页。
+
+持续集成由 `.github/workflows/build.yml` 提供：手动触发时用 `target` 参数选择 `all` / `linux/arm64` / `linux/amd64` / `windows/amd64`，推送到 `main` 或 `v*` 标签时自动构建全部平台、发布 Release 并推送镜像。详见 [`docs/design/04-构建与交付.md`](docs/design/04-构建与交付.md)。
 
 备用用户命令：
 

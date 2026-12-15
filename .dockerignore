@@ -1,0 +1,15 @@
+.git
+.github
+.gitignore
+.dockerignore
+bin
+data
+docs
+web/node_modules
+web/dist
+internal/web/dist/index.html
+internal/web/dist/index.html.gz
+*.db
+*.db-wal
+*.db-shm
+*.md
