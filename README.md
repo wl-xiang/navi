@@ -75,7 +75,7 @@ make build-all  # linux/arm64、linux/amd64、windows/amd64
 
 前端使用 Vite 单文件插件生成 `web/dist/index.html`，复制到 `internal/web/dist/` 并生成 gzip，再由 `go:embed` 内嵌。单独编译 Go 且尚未构建前端时，程序显示构建提示页。
 
-持续集成由 `.github/workflows/build.yml` 提供：手动触发时用 `target` 参数选择 `all` / `linux/arm64` / `linux/amd64` / `windows/amd64`，推送到 `main` 或 `v*` 标签时自动构建全部平台、发布 Release 并推送镜像。详见 [`docs/design/04-构建与交付.md`](docs/design/04-构建与交付.md)。
+持续集成由 `.github/workflows/build.yml` 提供：手动触发时用 `target` 参数选择 `all` / `linux/arm64` / `linux/amd64` / `windows/amd64`，推送到 `main` 或 `v*` 标签时自动构建全部平台，打 `v*` 标签时额外发布 GitHub Release。持续集成不构建容器镜像，镜像仅用于本地部署。详见 [`docs/design/04-构建与交付.md`](docs/design/04-构建与交付.md)。
 
 备用用户命令：
 
