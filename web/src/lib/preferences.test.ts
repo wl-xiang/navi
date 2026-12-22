@@ -5,13 +5,14 @@ import { defaultPreferences } from '../types'
 describe('normalizePreferences', () => {
   it('falls back to defaults for missing or wrong types', () => {
     expect(normalizePreferences(undefined)).toEqual(defaultPreferences)
+    expect(normalizePreferences({ card_view: 'list' }).card_view).toBe('list')
     expect(normalizePreferences({ card_view: 'grid' }).card_view).toBe('detail')
     expect(normalizePreferences({ accent: 'black' }).accent).toBe('blue')
     expect(normalizePreferences({ show_frequent: 'yes' }).show_frequent).toBe(true)
     expect(normalizePreferences({ collapsed_groups: 'x' }).collapsed_groups).toEqual([])
     expect(normalizePreferences({ collapsed_groups: [1, '2', 3] }).collapsed_groups).toEqual([1, 3])
-    expect(normalizePreferences({ radius: 999 }).radius).toBe(32)
-    expect(normalizePreferences({ radius: 1 }).radius).toBe(4)
+    expect(normalizePreferences({ radius: 999 }).radius).toBe(24)
+    expect(normalizePreferences({ radius: 1 }).radius).toBe(8)
   })
 
   it('keeps valid values untouched', () => {

@@ -1,4 +1,4 @@
-import { useRef, useState, type CSSProperties, type MouseEvent } from 'react'
+import { useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useSortable } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
@@ -18,6 +18,7 @@ export function LinkIcon({ link }: { link: IconLink }) {
   return <span className="site-icon">{link.icon_url ? <img src={link.icon_url} alt="" loading="lazy" draggable={false} /> : <span className={`letter-icon ${link.fetch_state === 'pending' ? 'fetching' : ''}`} style={{ '--letter-hue': letterColor(fromTitle ? link.title : link.domain) } as CSSProperties}>{character}</span>}</span>
 }
 const visibilityName = { private: '私有', grouped: '分组可见', public: '公开' }
+const visibilityIcon = { private: Lock, grouped: Eye, public: Globe2 }
 
 type Props = { link: Link; view: CardView; groups: Group[]; query?: string; shared?: boolean; selected?: boolean; selectionMode?: boolean; draggable?: boolean; isDragging?: boolean; overlay?: boolean; dragAttributes?: Record<string, unknown>; dragListeners?: Record<string, unknown>; dragRef?: (node: HTMLElement | null) => void; style?: CSSProperties; onSelect: () => void; onEdit: () => void; onDelete: () => void; onPatch: (patch: { group_id?: number; visibility?: Visibility }) => void; onSaveShared?: (groupID: number) => void }
 export function LinkCard({ link, view, groups, query = '', shared, selected, selectionMode, draggable, isDragging, overlay, dragAttributes, dragListeners, dragRef, style, onSelect, onEdit, onDelete, onPatch, onSaveShared }: Props) {
@@ -40,6 +41,10 @@ export function LinkCard({ link, view, groups, query = '', shared, selected, sel
   const defaultPort = link.url.startsWith('https://') ? '443' : link.url.startsWith('http://') ? '80' : ''
   const hostLabel = link.port && link.port !== defaultPort ? `${link.host}:${link.port}` : link.host
   const titleSegments = highlightSegments(link.title, query)
+  const titleNode = titleSegments.map((segment, index) => segment.hit ? <mark className="hit" key={index}>{segment.text}</mark> : <span key={index}>{segment.text}</span>)
+  const VisibilityIcon = visibilityIcon[link.visibility]
+  const visibilityBadge = <Badge><VisibilityIcon size={11} />{visibilityName[link.visibility]}</Badge>
+  const warningBadge: ReactNode = link.check_state !== 'unknown' && link.check_state !== 'ok' && <span title={`${link.check_state === 'not_found' ? '页面不存在' : '无法访问'} · ${formatDate(link.checked_at)}`}><Badge tone="warning"><TriangleAlert size={11} />{link.check_state === 'not_found' ? '页面不存在' : '无法访问'}</Badge></span>
   const dragButton = draggable && <button type="button" className={`icon-button drag-handle ${view === 'icon' ? 'icon-drag-handle' : ''}`} aria-label={`拖动 ${link.title}`} {...dragAttributes} {...dragListeners}><GripVertical size={16} /></button>
   const menuItems = <>
     <DropdownItem icon={<SquareArrowOutUpRight size={14} />} onSelect={() => open()}>打开</DropdownItem>
@@ -54,15 +59,48 @@ export function LinkCard({ link, view, groups, query = '', shared, selected, sel
       <DropdownItem className="danger" icon={<Trash2 size={14} />} onSelect={() => onDelete()}>删除</DropdownItem>
     </>}
   </>
+  const actions = <div className="card-actions">{dragButton}{shared ? <Dropdown><DropdownTrigger asChild><button type="button" className="icon-button" aria-label="收藏到我的导航"><Save size={16} /></button></DropdownTrigger><DropdownContent align="end">{menuItems}</DropdownContent></Dropdown> : <button type="button" className="icon-button" aria-label="编辑" onClick={onEdit}><Pencil size={16} /></button>}<button type="button" className="icon-button" aria-label="复制网址" onClick={() => void copy()}><Copy size={16} /></button>{!shared && <button type="button" className="icon-button" aria-label="删除" onClick={onDelete}><Trash2 size={16} /></button>}<span className="spacer" />{link.click_count > 0 && <small>{link.click_count} 次打开</small>}<Dropdown><DropdownTrigger asChild><button type="button" className="icon-button" aria-label={`更多操作：${link.title}`}><MoreHorizontal size={16} /></button></DropdownTrigger><DropdownContent align="end">{menuItems}</DropdownContent></Dropdown></div>
+  const tooltip = view === 'icon' || view === 'list' ? `${link.url}${link.remark ? `\n${link.remark}` : ''}` : undefined
   return <article ref={dragRef} style={style} className={`link-card ${view} ${selected ? 'selected' : ''} ${draggable ? 'draggable' : ''} ${isDragging ? 'dragging' : ''} ${overlay ? 'drag-overlay-card' : ''}`} data-link-id={link.id} onContextMenu={context} onTouchStart={event => { if ((event.target as HTMLElement).closest('.drag-handle')) return; pressTimer.current = window.setTimeout(longPress, 600) }} onTouchEnd={() => clearTimeout(pressTimer.current)} onTouchMove={() => clearTimeout(pressTimer.current)}>
     {selectionMode && <input className="selection-check" type="checkbox" checked={selected} onChange={onSelect} aria-label={`选择 ${link.title}`} onClick={event => event.stopPropagation()} />}
     {view === 'icon' && dragButton}
-    <a className="card-main" href={overlay ? undefined : link.url} target="_blank" rel="noopener noreferrer" onClick={mainClick} onAuxClick={mainAuxClick} title={view === 'icon' ? `${link.url}${link.remark ? `\n${link.remark}` : ''}` : undefined} role={selectionMode ? 'checkbox' : undefined} aria-checked={selectionMode ? !!selected : undefined}>
-      <span className="link-heading"><LinkIcon link={link} /><span className="link-title"><strong>{titleSegments.map((segment, index) => segment.hit ? <mark className="hit" key={index}>{segment.text}</mark> : <span key={index}>{segment.text}</span>)}</strong><span><Badge>{link.visibility === 'private' ? <Lock size={11} /> : link.visibility === 'public' ? <Globe2 size={11} /> : <Eye size={11} />}{visibilityName[link.visibility]}</Badge>{link.check_state !== 'unknown' && link.check_state !== 'ok' && <span title={`${link.check_state === 'not_found' ? '页面不存在' : '无法访问'} · ${formatDate(link.checked_at)}`}><Badge tone="warning"><TriangleAlert size={11} />{link.check_state === 'not_found' ? '页面不存在' : '无法访问'}</Badge></span>}</span></span><ExternalLink size={16} /></span>
-      {view !== 'icon' && <span className="full-url">{link.url}</span>}
-      {view === 'detail' && <><span className="source-tags"><Badge><Globe2 size={11} />{hostLabel}</Badge></span>{link.remark && <span className="remark">{link.remark}</span>}</>}
+    <a className="card-main" href={overlay ? undefined : link.url} target="_blank" rel="noopener noreferrer" onClick={mainClick} onAuxClick={mainAuxClick} title={tooltip} role={selectionMode ? 'checkbox' : undefined} aria-checked={selectionMode ? !!selected : undefined}>
+      {view === 'detail' && <>
+        <span className="link-heading">
+          <LinkIcon link={link} />
+          <span className="link-title">
+            <strong>{titleNode}</strong>
+            <span className="link-meta">
+              <span className="host-chip"><Globe2 size={11} /><span>{hostLabel}</span></span>
+              {visibilityBadge}
+              {warningBadge}
+            </span>
+          </span>
+          <ExternalLink size={16} className="open-hint" />
+        </span>
+        <span className="full-url">{link.url}</span>
+        {link.remark && <span className="remark">{link.remark}</span>}
+      </>}
+      {view === 'compact' && <>
+        <LinkIcon link={link} />
+        <span className="link-title"><strong>{titleNode}</strong><span className="link-sub">{hostLabel}</span></span>
+        {warningBadge}
+        <ExternalLink size={15} className="open-hint" />
+      </>}
+      {view === 'list' && <>
+        <LinkIcon link={link} />
+        <span className="link-title"><strong>{titleNode}</strong></span>
+        <span className="list-host">{hostLabel}</span>
+        <span className="list-meta">{visibilityBadge}{warningBadge}</span>
+        <ExternalLink size={14} className="open-hint" />
+      </>}
+      {view === 'icon' && <>
+        <LinkIcon link={link} />
+        <span className="link-title"><strong>{titleNode}</strong></span>
+        {warningBadge}
+      </>}
     </a>
-    {view !== 'icon' && <div className="card-actions">{dragButton}{shared ? <Dropdown><DropdownTrigger asChild><button type="button" className="icon-button" aria-label="收藏到我的导航"><Save size={16} /></button></DropdownTrigger><DropdownContent align="end">{menuItems}</DropdownContent></Dropdown> : <button type="button" className="icon-button" aria-label="编辑" onClick={onEdit}><Pencil size={16} /></button>}<button type="button" className="icon-button" aria-label="复制网址" onClick={() => void copy()}><Copy size={16} /></button>{!shared && <button type="button" className="icon-button" aria-label="删除" onClick={onDelete}><Trash2 size={16} /></button>}<span className="spacer" />{link.click_count > 0 && <small>{link.click_count} 次打开</small>}<Dropdown><DropdownTrigger asChild><button type="button" className="icon-button" aria-label={`更多操作：${link.title}`}><MoreHorizontal size={16} /></button></DropdownTrigger><DropdownContent align="end">{menuItems}</DropdownContent></Dropdown></div>}
+    {actions}
     <Dropdown open={contextOpen} onOpenChange={next => { setContextOpen(next); if (!next) setPoint(null) }}>
       {point && createPortal(<DropdownTrigger asChild><button type="button" className="dropdown-anchor" style={{ left: point.x, top: point.y }} tabIndex={-1} aria-hidden="true" /></DropdownTrigger>, document.body)}
       <DropdownContent side="bottom" align="start" sideOffset={0} collisionPadding={8}>{menuItems}</DropdownContent>

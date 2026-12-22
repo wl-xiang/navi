@@ -15,7 +15,7 @@ const (
 	MaxRadius = 24
 )
 
-var allowedCardViews = map[string]bool{"detail": true, "compact": true, "icon": true}
+var allowedCardViews = map[string]bool{"detail": true, "compact": true, "icon": true, "list": true}
 
 var allowedAccents = map[string]bool{"blue": true, "violet": true, "green": true, "orange": true, "rose": true}
 

@@ -1,6 +1,6 @@
 import { defaultPreferences, type Accent, type CardView, type Preferences } from '../types'
 
-const cardViews: CardView[] = ['detail', 'compact', 'icon']
+const cardViews: CardView[] = ['detail', 'compact', 'icon', 'list']
 const accents: Accent[] = ['blue', 'violet', 'green', 'orange', 'rose']
 
 // normalizePreferences 是前端最后一道防线：服务端返回的偏好即使异常也不会让页面崩溃。
@@ -9,7 +9,7 @@ export function normalizePreferences(raw: unknown): Preferences {
   const ids = (value: unknown) => (Array.isArray(value) ? value.filter(item => typeof item === 'number' && Number.isFinite(item)) : [])
   const flag = (value: unknown, fallback: boolean) => (typeof value === 'boolean' ? value : fallback)
   const text = (value: unknown, fallback: string) => (typeof value === 'string' ? value : fallback)
-  const radius = typeof source.radius === 'number' && Number.isFinite(source.radius) ? Math.min(32, Math.max(4, Math.round(source.radius))) : defaultPreferences.radius
+  const radius = typeof source.radius === 'number' && Number.isFinite(source.radius) ? Math.min(24, Math.max(8, Math.round(source.radius))) : defaultPreferences.radius
   const view = source.card_view as CardView
   const accent = source.accent as Accent
   return {

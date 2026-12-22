@@ -98,6 +98,20 @@ func TestUpdatePreferencesRejectsInvalidValues(t *testing.T) {
 	if normalized["radius"] != 20 || normalized["card_view"] != "detail" {
 		t.Fatalf("部分提交未合并默认值：%v", normalized)
 	}
+	// 四种呈现方式（含新增的列表）都必须被接受。
+	for _, view := range []string{"detail", "compact", "icon", "list"} {
+		updated, updateErr := s.UpdatePreferences(ctx, admin.ID, map[string]any{"card_view": view})
+		if updateErr != nil || updated["card_view"] != view {
+			t.Fatalf("合法卡片显示方式 %s 被拒绝：%v %v", view, updated, updateErr)
+		}
+	}
+	if _, err = s.UpdatePreferences(ctx, admin.ID, map[string]any{"card_view": "detail"}); err != nil {
+		t.Fatal(err)
+	}
+	// UpdatePreferences 对部分提交会补齐默认值，重新写回测试用的圆角值。
+	if _, err = s.UpdatePreferences(ctx, admin.ID, map[string]any{"card_view": "detail", "radius": 20}); err != nil {
+		t.Fatal(err)
+	}
 	admin, err = s.UserByName(ctx, "admin")
 	if err != nil {
 		t.Fatal(err)

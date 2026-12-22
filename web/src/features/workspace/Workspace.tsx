@@ -2,7 +2,7 @@ import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { DndContext, DragOverlay, KeyboardSensor, PointerSensor, TouchSensor, closestCenter, useDroppable, useSensor, useSensors } from '@dnd-kit/core'
 import { SortableContext, sortableKeyboardCoordinates, verticalListSortingStrategy } from '@dnd-kit/sortable'
 import { useQueryClient } from '@tanstack/react-query'
-import { ArchiveRestore, Bell, CheckSquare, ChevronDown, ChevronRight, Clock3, Compass, ExternalLink, Flame, Folder, FolderTree, Globe2, Grid2X2, Import, Inbox, Layers, LayoutList, List, LockKeyhole, LogOut, Menu, PanelLeftClose, PanelLeftOpen, Plus, Search, Settings, Share2, ShieldAlert, SquarePlus, SquareStack, Trash2, UserPlus, Users, X } from 'lucide-react'
+import { ArchiveRestore, Bell, CheckSquare, ChevronDown, ChevronRight, Clock3, Compass, ExternalLink, Flame, Folder, FolderTree, Globe2, Grid2X2, Import, Inbox, Layers, LayoutGrid, LayoutList, List, LockKeyhole, LogOut, Menu, PanelLeftClose, PanelLeftOpen, Plus, Search, Settings, Share2, ShieldAlert, SquarePlus, SquareStack, Trash2, UserPlus, Users, X } from 'lucide-react'
 import { api } from '../../lib/api'
 import { matchesLink } from '../../lib/links'
 import { currentPath, navigate, subscribePath } from '../../lib/router'
@@ -224,7 +224,7 @@ export function Workspace({ user, onPublic, onLogout }: { user: User; onPublic: 
       <button className="header-brand" onClick={onPublic} aria-label="查看公开页">{settingsQuery.data?.site_logo ? <img src={`/files/${settingsQuery.data.site_logo}`} alt="" /> : <span className="brand-mark">N</span>}<strong>{settingsQuery.data?.site_title || 'Navi'}</strong></button>
       <div className="header-search"><div className="search-box"><Search size={18} /><Input ref={searchRef} value={search} onChange={e => setSearch(e.target.value)} placeholder="搜索标题、网址、备注、域名或分组（按 / 聚焦）" aria-label="搜索我的卡片" aria-keyshortcuts="/" /></div></div>
       <div className="header-actions">
-        <div className="segmented" aria-label="卡片显示方式">{([['detail', List, '详细'], ['compact', LayoutList, '简洁'], ['icon', Grid2X2, '图标']] as const).map(([view, Icon, label]) => <button type="button" key={view} aria-label={label} aria-pressed={prefs.card_view === view} className={prefs.card_view === view ? 'active' : ''} title={label} onClick={() => void savePreferences({ ...prefs, card_view: view }).catch(() => undefined)}><Icon size={17} /><span className="view-label">{label}</span></button>)}</div>
+        <div className="segmented" aria-label="卡片显示方式">{([['detail', LayoutGrid, '详情'], ['compact', LayoutList, '简洁'], ['icon', Grid2X2, '图标'], ['list', List, '列表']] as const).map(([view, Icon, label]) => <button type="button" key={view} aria-label={label} aria-pressed={prefs.card_view === view} className={prefs.card_view === view ? 'active' : ''} title={label} onClick={() => void savePreferences({ ...prefs, card_view: view }).catch(() => undefined)}><Icon size={17} /><span className="view-label">{label}</span></button>)}</div>
         <ThemeToggle />
         <Button variant="ghost" size="icon" onClick={onPublic} title="公开页" aria-label="公开页"><Globe2 size={19} /></Button>
         <Button variant="ghost" size="icon" onClick={() => openSettings()} title="设置" aria-label="设置"><Settings size={19} /></Button>

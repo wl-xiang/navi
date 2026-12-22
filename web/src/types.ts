@@ -1,4 +1,4 @@
-export type CardView = 'detail' | 'compact' | 'icon'
+export type CardView = 'detail' | 'compact' | 'icon' | 'list'
 export type Visibility = 'private' | 'grouped' | 'public'
 export type Accent = 'blue' | 'violet' | 'green' | 'orange' | 'rose'
 export interface Preferences { card_view: CardView; accent: Accent; collapsed_groups: number[]; hidden_shared_groups: number[]; background: string; show_frequent: boolean; show_recent: boolean; dismiss_default_password: boolean; radius: number }
