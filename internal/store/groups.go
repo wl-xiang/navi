@@ -330,26 +330,46 @@ func (s *Store) OrderGroups(ctx context.Context, userID, parentID int64, ids []i
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.withTx(ctx, func(tx *sql.Tx) error {
-		var count int
-		if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM groups WHERE user_id=? AND parent_id=? AND deleted_at='' AND name!='未分组'", userID, parentID).Scan(&count); err != nil {
+		rows, err := tx.QueryContext(ctx, "SELECT id,sort_key FROM groups WHERE user_id=? AND parent_id=? AND deleted_at='' AND name!='未分组'", userID, parentID)
+		if err != nil {
 			return err
 		}
-		if count != len(ids) {
+		current := map[int64]int64{}
+		for rows.Next() {
+			var id, key int64
+			if err = rows.Scan(&id, &key); err != nil {
+				rows.Close()
+				return err
+			}
+			current[id] = key
+		}
+		if err = rows.Err(); err != nil {
+			rows.Close()
+			return err
+		}
+		rows.Close()
+		if len(current) != len(ids) {
 			return fmt.Errorf("排序列表不完整")
 		}
 		seen := map[int64]bool{}
-		for index, id := range ids {
+		for _, id := range ids {
 			if seen[id] {
 				return fmt.Errorf("排序列表包含重复分组")
 			}
-			seen[id] = true
-			result, err := tx.ExecContext(ctx, "UPDATE groups SET sort_key=?,updated_at=? WHERE id=? AND user_id=? AND parent_id=? AND deleted_at='' AND name!='未分组'", (index+1)*1024, Now(), id, userID, parentID)
-			if err != nil {
-				return err
-			}
-			n, _ := result.RowsAffected()
-			if n != 1 {
+			if _, ok := current[id]; !ok {
 				return ErrNotFound
+			}
+			seen[id] = true
+		}
+		// 稀疏排序键：只更新相对顺序发生变化的行。
+		next := sparseSortKeys(current, ids)
+		now := Now()
+		for _, id := range ids {
+			if current[id] == next[id] {
+				continue
+			}
+			if _, err = tx.ExecContext(ctx, "UPDATE groups SET sort_key=?,updated_at=? WHERE id=? AND user_id=? AND parent_id=? AND deleted_at='' AND name!='未分组'", next[id], now, id, userID, parentID); err != nil {
+				return err
 			}
 		}
 		return nil

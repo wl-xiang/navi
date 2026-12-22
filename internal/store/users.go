@@ -30,6 +30,17 @@ func scanUser(row interface{ Scan(...any) error }) (User, error) {
 const userColumns = "id,username,display_name,role,disabled,password_is_default,preferences,created_at"
 const userColumnsU = "u.id,u.username,u.display_name,u.role,u.disabled,u.password_is_default,u.preferences,u.created_at"
 
+// HasUsers 判断是否已经初始化过账号；首次启动需要据此打印一次随机生成的管理员密码。
+func (s *Store) HasUsers(ctx context.Context) (bool, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var count int
+	if err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM users").Scan(&count); err != nil {
+		return false, err
+	}
+	return count > 0, nil
+}
+
 func (s *Store) EnsureDefaultAdmin(ctx context.Context, password string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

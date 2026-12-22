@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"golang.org/x/net/idna"
 	"golang.org/x/net/publicsuffix"
 )
 
@@ -54,7 +55,23 @@ func NormalizeURL(raw string) (string, string, string, string, error) {
 	u.Scheme = strings.ToLower(u.Scheme)
 	host := strings.ToLower(u.Hostname())
 	port := u.Port()
+	// 默认端口不写进规范化地址，避免同一个网站出现 https://a.com 与 https://a.com:443 两种写法。
+	if (u.Scheme == "http" && port == "80") || (u.Scheme == "https" && port == "443") {
+		port = ""
+	}
+	// 非 IP 主机统一转成 IDN 的 ASCII 形式，中文域名才能稳定比较与入库。
+	if net.ParseIP(host) == nil {
+		ascii, idnaErr := idna.Lookup.ToASCII(host)
+		if idnaErr != nil || ascii == "" {
+			return "", "", "", "", fmt.Errorf("主机名无效")
+		}
+		host = ascii
+	}
+	// IPv6 主机必须带方括号，否则拼出的地址无法再被解析。
 	u.Host = host
+	if strings.Contains(host, ":") {
+		u.Host = "[" + host + "]"
+	}
 	if port != "" {
 		u.Host = net.JoinHostPort(host, port)
 	}

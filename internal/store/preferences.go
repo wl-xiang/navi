@@ -10,8 +10,9 @@ import (
 // 偏好是唯一的自由格式字段集合，这里用显式 schema 兜底，
 // 避免错误类型（数组当字符串、null、未知键）写入数据库后让前端渲染崩溃。
 const (
-	MinRadius = 4
-	MaxRadius = 32
+	// 圆角范围与前端滑块、radius.ts 保持一致，避免出现只改一半的来源。
+	MinRadius = 8
+	MaxRadius = 24
 )
 
 var allowedCardViews = map[string]bool{"detail": true, "compact": true, "icon": true}

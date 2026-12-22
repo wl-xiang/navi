@@ -113,10 +113,47 @@ type SiteSettings struct {
 	WelcomeText     string `json:"welcome_text"`
 }
 
+// PublicLink 是公开页允许下发的最小卡片字段：不含归属用户、排序键、访问统计、检查状态等内部信息。
+type PublicLink struct {
+	ID         int64  `json:"id"`
+	GroupID    int64  `json:"group_id"`
+	Title      string `json:"title"`
+	URL        string `json:"url"`
+	AltURL     string `json:"alt_url"`
+	Origin     string `json:"origin"`
+	Host       string `json:"host"`
+	Port       string `json:"port"`
+	Domain     string `json:"domain"`
+	Remark     string `json:"remark"`
+	IconSource string `json:"icon_source"`
+	IconKey    string `json:"icon_key"`
+	IconURL    string `json:"icon_url"`
+	FetchState string `json:"fetch_state"`
+	CreatedAt  string `json:"created_at"`
+}
+
+// Public 把完整卡片投影成公开页可见字段。
+func (l Link) Public() PublicLink {
+	return PublicLink{ID: l.ID, GroupID: l.GroupID, Title: l.Title, URL: l.URL, AltURL: l.AltURL, Origin: l.Origin, Host: l.Host, Port: l.Port, Domain: l.Domain, Remark: l.Remark, IconSource: l.IconSource, IconKey: l.IconKey, IconURL: l.IconURL, FetchState: l.FetchState, CreatedAt: l.CreatedAt}
+}
+
+// PublicGroupInfo 是公开页需要的最小分组信息，不含排序键、列数等内部配置。
+type PublicGroupInfo struct {
+	ID       int64  `json:"id"`
+	Name     string `json:"name"`
+	ParentID int64  `json:"parent_id"`
+}
+
+// PublicOwner 是公开页展示归属用的最小用户信息：只给显示名，不下发用户名与账号 ID 之外的字段。
+type PublicOwner struct {
+	ID          int64  `json:"id"`
+	DisplayName string `json:"display_name"`
+}
+
 type PublicGroup struct {
-	Group Group       `json:"group"`
-	Owner UserSummary `json:"owner"`
-	Links []Link      `json:"links"`
+	Group PublicGroupInfo `json:"group"`
+	Owner PublicOwner     `json:"owner"`
+	Links []PublicLink    `json:"links"`
 }
 
 // PublicPreferences 是公开页允许读取的站点外观偏好，其余个人偏好不下发。

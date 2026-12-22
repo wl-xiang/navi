@@ -3,6 +3,8 @@ package store
 import (
 	"context"
 	"database/sql"
+	"path/filepath"
+	"strings"
 )
 
 func (s *Store) siteSettings(ctx context.Context) (SiteSettings, error) {
@@ -38,10 +40,20 @@ func (s *Store) Settings(ctx context.Context) (SiteSettings, error) {
 	return s.siteSettings(ctx)
 }
 func (s *Store) UpdateSettings(ctx context.Context, value SiteSettings) error {
+	value.SiteTitle = strings.TrimSpace(value.SiteTitle)
+	value.SiteLogo = strings.TrimSpace(value.SiteLogo)
+	value.SiteFavicon = strings.TrimSpace(value.SiteFavicon)
 	if value.SiteTitle == "" || len([]rune(value.SiteTitle)) > 100 {
 		return ErrConflict
 	}
 	if len([]rune(value.WelcomeText)) > 500 || len([]rune(value.SiteDescription)) > 200 {
+		return ErrConflict
+	}
+	// 站点头像与 favicon 只能是 files/ 下的已上传图片，避免把任意字符串写入公开设置。
+	if value.SiteLogo != "" && !validFileKey(value.SiteLogo) {
+		return ErrConflict
+	}
+	if value.SiteFavicon != "" && (!validFileKey(value.SiteFavicon) || strings.ToLower(filepath.Ext(value.SiteFavicon)) != ".svg") {
 		return ErrConflict
 	}
 	s.mu.Lock()

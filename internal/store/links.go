@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
@@ -32,10 +33,21 @@ func iconURL(l Link) string {
 	if l.IconSource == "library" && strings.HasPrefix(l.IconKey, "lib:") {
 		return "/api/icons/library/" + strings.TrimPrefix(l.IconKey, "lib:") + ".svg"
 	}
-	if l.IconKey != "" && (l.IconSource == "upload" || l.IconSource == "auto" || l.IconSource == "url") {
+	// 只有落库的图标哈希才是 /api/icons/ 下可取回的地址；icon_source=url 在抓取完成前
+	// icon_key 存的是原始 URL，不能拼成图标地址，否则前端会加载一张破图。
+	if (l.IconSource == "upload" || l.IconSource == "auto" || l.IconSource == "url") && isIconKey(l.IconKey) {
 		return "/api/icons/" + l.IconKey
 	}
 	return ""
+}
+
+// isIconKey 判断字符串是否为 icons 表里的 64 位十六进制哈希。
+func isIconKey(key string) bool {
+	if len(key) != 64 {
+		return false
+	}
+	_, err := hex.DecodeString(key)
+	return err == nil
 }
 func scanLinks(rows *sql.Rows) ([]Link, error) {
 	defer rows.Close()
@@ -121,12 +133,35 @@ func validateLinkInput(input LinkInput) (LinkInput, URLInfo, error) {
 		input.IconSource = "auto"
 	}
 	switch input.IconSource {
-	case "auto", "library", "upload", "url", "letter", "title":
+	case "auto":
+		// 自动抓取保留已成功抓到的图标哈希；其余残留值一律清空。
+		if !isIconKey(input.IconKey) {
+			input.IconKey = ""
+		}
+	case "upload":
+		// 上传图标允许先创建卡片后上传，因此空值合法；非空必须是已落库的哈希。
+		if input.IconKey != "" && !isIconKey(input.IconKey) {
+			return input, info, fmt.Errorf("自定义图标标识无效")
+		}
+	case "url":
+		if input.IconKey == "" {
+			return input, info, fmt.Errorf("请填写图标地址")
+		}
+		if !isIconKey(input.IconKey) {
+			normalized, _, _, _, urlErr := NormalizeURL(input.IconKey)
+			if urlErr != nil {
+				return input, info, fmt.Errorf("图标地址无效：%w", urlErr)
+			}
+			input.IconKey = normalized
+		}
+	case "library":
+		if !strings.HasPrefix(input.IconKey, "lib:") || len(input.IconKey) <= len("lib:") {
+			return input, info, fmt.Errorf("内置图标标识无效")
+		}
+	case "letter", "title":
+		input.IconKey = ""
 	default:
 		return input, info, fmt.Errorf("图标来源无效")
-	}
-	if input.IconSource == "library" && !strings.HasPrefix(input.IconKey, "lib:") {
-		return input, info, fmt.Errorf("内置图标标识无效")
 	}
 	return input, info, nil
 }
@@ -392,29 +427,24 @@ func (s *Store) OrderLinks(ctx context.Context, userID, groupID int64, ids []int
 		return fmt.Errorf("非手动排序下不能拖拽")
 	}
 	return s.withTx(ctx, func(tx *sql.Tx) error {
-		var count int
-		if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM links WHERE user_id=? AND group_id=? AND deleted_at=''", userID, groupID).Scan(&count); err != nil {
+		_, current, err := linkOrderInGroup(ctx, tx, userID, groupID)
+		if err != nil {
 			return err
 		}
-		if count != len(ids) {
+		if len(current) != len(ids) {
 			return fmt.Errorf("排序列表不完整")
 		}
 		seen := map[int64]bool{}
-		for i, id := range ids {
+		for _, id := range ids {
 			if seen[id] {
 				return fmt.Errorf("排序列表包含重复卡片")
 			}
-			seen[id] = true
-			result, err := tx.ExecContext(ctx, "UPDATE links SET sort_key=?,updated_at=? WHERE id=? AND user_id=? AND group_id=? AND deleted_at=''", (i+1)*1024, Now(), id, userID, groupID)
-			if err != nil {
-				return err
-			}
-			n, _ := result.RowsAffected()
-			if n != 1 {
+			if _, ok := current[id]; !ok {
 				return ErrNotFound
 			}
+			seen[id] = true
 		}
-		return nil
+		return applyLinkOrder(ctx, tx, userID, groupID, ids, current)
 	})
 }
 
@@ -445,15 +475,16 @@ func (s *Store) MoveLink(ctx context.Context, userID, linkID, targetGroupID int6
 			if _, err := tx.ExecContext(ctx, "UPDATE links SET group_id=?,updated_at=? WHERE id=? AND user_id=?", target.ID, Now(), linkID, userID); err != nil {
 				return err
 			}
-			sourceIDs, err := linkIDsInGroup(ctx, tx, userID, source.ID)
+			// 源分组只是少了一张卡片，剩余卡片相对顺序不变，稀疏键无需重写。
+			sourceIDs, sourceKeys, err := linkOrderInGroup(ctx, tx, userID, source.ID)
 			if err != nil {
 				return err
 			}
-			if err = assignSortKeys(ctx, tx, userID, source.ID, sourceIDs); err != nil {
+			if err = applyLinkOrder(ctx, tx, userID, source.ID, sourceIDs, sourceKeys); err != nil {
 				return err
 			}
 		}
-		targetIDs, err := linkIDsInGroup(ctx, tx, userID, target.ID)
+		targetIDs, targetKeys, err := linkOrderInGroup(ctx, tx, userID, target.ID)
 		if err != nil {
 			return err
 		}
@@ -468,32 +499,57 @@ func (s *Store) MoveLink(ctx context.Context, userID, linkID, targetGroupID int6
 		ordered = append(ordered, targetIDs[:targetIndex]...)
 		ordered = append(ordered, linkID)
 		ordered = append(ordered, targetIDs[targetIndex:]...)
-		return assignSortKeys(ctx, tx, userID, target.ID, ordered)
+		return applyLinkOrder(ctx, tx, userID, target.ID, ordered, targetKeys)
 	})
 }
 
-func linkIDsInGroup(ctx context.Context, q interface {
+// linkOrderInGroup 返回分组内按当前顺序排列的卡片 ID 及其排序键。
+func linkOrderInGroup(ctx context.Context, q interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
-}, userID, groupID int64) ([]int64, error) {
-	rows, err := q.QueryContext(ctx, "SELECT id FROM links WHERE user_id=? AND group_id=? AND deleted_at='' ORDER BY sort_key,id", userID, groupID)
+}, userID, groupID int64) ([]int64, map[int64]int64, error) {
+	rows, err := q.QueryContext(ctx, "SELECT id,sort_key FROM links WHERE user_id=? AND group_id=? AND deleted_at='' ORDER BY sort_key,id", userID, groupID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer rows.Close()
 	ids := []int64{}
+	keys := map[int64]int64{}
 	for rows.Next() {
-		var id int64
-		if err = rows.Scan(&id); err != nil {
-			return nil, err
+		var id, key int64
+		if err = rows.Scan(&id, &key); err != nil {
+			return nil, nil, err
 		}
 		ids = append(ids, id)
+		keys[id] = key
 	}
-	return ids, rows.Err()
+	return ids, keys, rows.Err()
 }
 
-func assignSortKeys(ctx context.Context, tx *sql.Tx, userID, groupID int64, ids []int64) error {
-	for index, id := range ids {
-		if _, err := tx.ExecContext(ctx, "UPDATE links SET sort_key=?,updated_at=? WHERE id=? AND user_id=? AND group_id=? AND deleted_at=''", (index+1)*1024, Now(), id, userID, groupID); err != nil {
+// sparseSortKeys 只为相对顺序被破坏的项重新分配排序键：顺序不变的项保持原键，
+// 拖拽一项时只写回真正变化的行，而不是整组重排。
+func sparseSortKeys(current map[int64]int64, ids []int64) map[int64]int64 {
+	next := make(map[int64]int64, len(ids))
+	var prev int64
+	for _, id := range ids {
+		key := current[id]
+		if key <= prev {
+			key = prev + 1024
+		}
+		next[id] = key
+		prev = key
+	}
+	return next
+}
+
+// applyLinkOrder 按稀疏排序键写回顺序发生变化的卡片。
+func applyLinkOrder(ctx context.Context, tx *sql.Tx, userID, groupID int64, ordered []int64, current map[int64]int64) error {
+	now := Now()
+	next := sparseSortKeys(current, ordered)
+	for _, id := range ordered {
+		if existing, ok := current[id]; ok && existing == next[id] {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, "UPDATE links SET sort_key=?,updated_at=? WHERE id=? AND user_id=? AND group_id=? AND deleted_at=''", next[id], now, id, userID, groupID); err != nil {
 			return err
 		}
 	}
@@ -586,26 +642,54 @@ func (s *Store) PublicLinks(ctx context.Context) (PublicData, error) {
 	if err != nil {
 		return PublicData{}, err
 	}
-	result := PublicData{Groups: []PublicGroup{}}
-	positions := map[string]int{}
-	for _, l := range links {
-		key := fmt.Sprintf("%d/%d", l.UserID, l.GroupID)
-		index, ok := positions[key]
-		if !ok {
-			g, err := scanGroup(s.db.QueryRowContext(ctx, "SELECT "+groupColumns+" FROM groups WHERE id=?", l.GroupID))
-			if err != nil {
-				return result, err
-			}
-			owner, err := scanUser(s.db.QueryRowContext(ctx, "SELECT "+userColumns+" FROM users WHERE id=?", l.UserID))
-			if err != nil {
-				return result, err
-			}
-			g.OwnerName = owner.Name()
-			result.Groups = append(result.Groups, PublicGroup{Group: g, Owner: owner.Summary(), Links: []Link{}})
-			index = len(result.Groups) - 1
-			positions[key] = index
+	// 分组与归属用户各查一次建映射，避免按卡片逐条查询造成 N+1。
+	groupRows, err := s.db.QueryContext(ctx, "SELECT "+groupColumns+" FROM groups WHERE deleted_at='' AND id IN (SELECT l.group_id FROM links l JOIN users u ON u.id=l.user_id WHERE l.visibility='public' AND l.deleted_at='' AND u.disabled=0)")
+	if err != nil {
+		return PublicData{}, err
+	}
+	groups, err := scanGroups(groupRows)
+	if err != nil {
+		return PublicData{}, err
+	}
+	groupByID := make(map[int64]Group, len(groups))
+	for _, g := range groups {
+		groupByID[g.ID] = g
+	}
+	userRows, err := s.db.QueryContext(ctx, "SELECT "+userColumns+" FROM users WHERE id IN (SELECT l.user_id FROM links l JOIN groups g ON g.id=l.group_id WHERE l.visibility='public' AND l.deleted_at='' AND g.deleted_at='')")
+	if err != nil {
+		return PublicData{}, err
+	}
+	defer userRows.Close()
+	userByID := map[int64]User{}
+	for userRows.Next() {
+		u, scanErr := scanUser(userRows)
+		if scanErr != nil {
+			return PublicData{}, scanErr
 		}
-		result.Groups[index].Links = append(result.Groups[index].Links, l)
+		userByID[u.ID] = u
+	}
+	if err = userRows.Err(); err != nil {
+		return PublicData{}, err
+	}
+	result := PublicData{Groups: []PublicGroup{}}
+	positions := map[int64]int{}
+	for _, l := range links {
+		g, hasGroup := groupByID[l.GroupID]
+		owner, hasOwner := userByID[l.UserID]
+		if !hasGroup || !hasOwner || owner.Disabled {
+			continue
+		}
+		index, ok := positions[l.GroupID]
+		if !ok {
+			result.Groups = append(result.Groups, PublicGroup{
+				Group: PublicGroupInfo{ID: g.ID, Name: g.Name, ParentID: g.ParentID},
+				Owner: PublicOwner{ID: owner.ID, DisplayName: owner.Name()},
+				Links: []PublicLink{},
+			})
+			index = len(result.Groups) - 1
+			positions[l.GroupID] = index
+		}
+		result.Groups[index].Links = append(result.Groups[index].Links, l.Public())
 	}
 	result.Settings, _ = s.siteSettings(ctx)
 	admin, err := scanUser(s.db.QueryRowContext(ctx, "SELECT "+userColumns+" FROM users WHERE role='admin' ORDER BY id LIMIT 1"))

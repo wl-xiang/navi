@@ -106,3 +106,34 @@ func TestUpdatePreferencesRejectsInvalidValues(t *testing.T) {
 		t.Fatalf("落库偏好不完整：%v", admin.Preferences)
 	}
 }
+
+// TestUpdateSettingsRejectsInvalidAssets 站点 Logo / favicon 必须是 files/ 下的合法文件名，favicon 仅允许 SVG。
+func TestUpdateSettingsRejectsInvalidAssets(t *testing.T) {
+	ctx := context.Background()
+	s, _ := testStore(t)
+	base := SiteSettings{SiteTitle: "Navi", SiteDescription: "离线优先的团队导航", WelcomeText: "欢迎"}
+	badLogo := base
+	badLogo.SiteLogo = "../secret.png"
+	if err := s.UpdateSettings(ctx, badLogo); err == nil {
+		t.Fatal("越界路径的站点 Logo 未被拒绝")
+	}
+	badFavicon := base
+	badFavicon.SiteFavicon = "logo.png"
+	if err := s.UpdateSettings(ctx, badFavicon); err == nil {
+		t.Fatal("非 SVG 的 favicon 未被拒绝")
+	}
+	good := base
+	good.SiteTitle = "  Navi  "
+	good.SiteLogo = "abc.png"
+	good.SiteFavicon = "team.svg"
+	if err := s.UpdateSettings(ctx, good); err != nil {
+		t.Fatalf("合法设置保存失败：%v", err)
+	}
+	settings, err := s.Settings(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if settings.SiteTitle != "Navi" || settings.SiteLogo != "abc.png" || settings.SiteFavicon != "team.svg" {
+		t.Fatalf("站点设置未正确规范化：%+v", settings)
+	}
+}
