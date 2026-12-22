@@ -31,7 +31,7 @@
 .dropdown-select-content { display:flex; flex-direction:column; min-width:var(--radix-select-trigger-width,190px); max-height:min(60vh,380px); overflow:hidden; padding:0; }
 .dropdown-viewport { padding:6px; }
 .dropdown-anchor { position:fixed; width:0; height:0; pointer-events:none; }
-.dropdown-item { display:flex; align-items:center; gap:9px; width:100%; min-height:32px; padding:7px 10px; border:0; border-radius:var(--radius-xs); background:transparent; color:var(--foreground); font-size:13px; line-height:1.45; text-align:left; cursor:pointer; user-select:none; outline:none; transition:background 150ms ease-out,color 150ms ease-out; }
+.dropdown-item { display:flex; align-items:center; gap:9px; width:100%; min-height:32px; padding:7px 10px; border:0; border-radius:max(calc(var(--radius-sm) * .5),calc(var(--radius-sm) - 7px)); background:transparent; color:var(--foreground); font-size:13px; line-height:1.45; text-align:left; cursor:pointer; user-select:none; outline:none; transition:background 150ms ease-out,color 150ms ease-out; }
 .dropdown-item>svg { flex:none; color:var(--muted-foreground); }
 .dropdown-item-text { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .dropdown-item[data-highlighted] { background:var(--muted); }
