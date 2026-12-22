@@ -8,6 +8,8 @@ import (
 	"strings"
 )
 
+const svgNamespace = "http://www.w3.org/2000/svg"
+
 var allowedElements = map[string]bool{"svg": true, "g": true, "path": true, "circle": true, "ellipse": true, "rect": true, "line": true, "polyline": true, "polygon": true, "defs": true, "linearGradient": true, "radialGradient": true, "stop": true, "clipPath": true}
 var allowedAttributes = map[string]bool{"xmlns": true, "viewBox": true, "width": true, "height": true, "fill": true, "fill-rule": true, "fill-opacity": true, "stroke": true, "stroke-width": true, "stroke-linecap": true, "stroke-linejoin": true, "stroke-opacity": true, "opacity": true, "d": true, "cx": true, "cy": true, "r": true, "rx": true, "ry": true, "x": true, "y": true, "x1": true, "y1": true, "x2": true, "y2": true, "points": true, "transform": true, "gradientUnits": true, "gradientTransform": true, "offset": true, "stop-color": true, "stop-opacity": true, "clipPathUnits": true, "clip-rule": true, "id": true}
 
@@ -48,8 +50,18 @@ func SanitizeSVG(data []byte) ([]byte, error) {
 				root = true
 			}
 			attrs := make([]xml.Attr, 0, len(t.Attr))
+			hasXMLNS := false
 			for _, a := range t.Attr {
 				key := a.Name.Local
+				// 默认命名空间声明不能按普通属性过滤：它的值天然是 http://www.w3.org/2000/svg，
+				// 一旦丢失，浏览器不会把输出当 SVG 渲染。
+				if key == "xmlns" {
+					if strings.TrimSpace(a.Value) == svgNamespace {
+						attrs = append(attrs, xml.Attr{Name: xml.Name{Local: "xmlns"}, Value: a.Value})
+						hasXMLNS = true
+					}
+					continue
+				}
 				if !allowedAttributes[key] || strings.HasPrefix(strings.ToLower(key), "on") {
 					continue
 				}
@@ -57,6 +69,9 @@ func SanitizeSVG(data []byte) ([]byte, error) {
 					continue
 				}
 				attrs = append(attrs, xml.Attr{Name: xml.Name{Local: key}, Value: a.Value})
+			}
+			if name == "svg" && !hasXMLNS {
+				attrs = append(attrs, xml.Attr{Name: xml.Name{Local: "xmlns"}, Value: svgNamespace})
 			}
 			t.Attr = attrs
 			t.Name = xml.Name{Local: name}
