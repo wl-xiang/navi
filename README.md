@@ -11,7 +11,7 @@ make build
 ./bin/navi-$(go env GOOS)-$(go env GOARCH)
 ```
 
-Windows 当前平台产物为 `bin/navi-windows-amd64.exe`。启动后访问 `http://127.0.0.1:8080`，默认账号为 `admin` / `admin1234`。登录后可关闭默认密码提示，并建议在“设置 → 账号”中修改密码。
+Windows 当前平台产物为 `bin/navi-windows-amd64.exe`。启动后访问 `http://127.0.0.1:8080`。首次启动会创建管理员账号 `admin`，并在控制台日志中打印一次随机生成的初始密码（也可通过 `NAVI_ADMIN_PASSWORD` 预先指定）；登录后请在“设置 → 账号”中修改密码。
 
 仅供局域网访问时：
 
@@ -96,14 +96,14 @@ navi version
 | `--data-dir` | `NAVI_DATA_DIR` | 可执行文件同级的 `data/` | 数据目录 |
 | — | `NAVI_SESSION_HOURS` | `168` | 会话小时数 |
 | — | `NAVI_ICON_FETCH` | `true` | 自动抓取标题与图标 |
-| — | `NAVI_ADMIN_PASSWORD` | `admin1234` | 仅首次初始化管理员 |
+| — | `NAVI_ADMIN_PASSWORD` | 空（首次启动随机生成并打印到日志） | 仅首次初始化管理员；显式指定时至少 8 位 |
 | — | `NAVI_LOG_LEVEL` | `info` | 日志级别，取值 `debug` / `info` / `warn` / `error`，非法值会在启动时报错 |
 
 ## 数据安全
 
 - 仅允许 HTTP/HTTPS 卡片网址；SVG 上传会删除脚本、事件和外部引用，并只通过图片响应提供。
 - 会话 Cookie 使用 `HttpOnly`、`SameSite=Lax`，数据库只保存令牌 SHA-256。
-- 写接口校验同源 `Origin`；连续 5 次登录失败锁定用户名 5 分钟。
+- 写接口校验同源 `Origin`；同一来源 IP + 用户名连续 5 次登录失败锁定 5 分钟。
 - 整站恢复仅管理员可操作，必须再次输入密码；恢复前的数据目录会保留为带时间戳的副本（自动保留最近 3 份），恢复期间后台抓取与失效检测任务会先停止，完成后再继续。
 - 自动抓取和失效检测是仅有的外部网络请求来源；内网用途下允许访问内网地址，但自动抓取仅允许 80/443 端口。
 

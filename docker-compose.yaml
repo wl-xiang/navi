@@ -1,7 +1,7 @@
 # navi 离线导航站：docker compose up -d
 #
 # 常用环境变量（均可用同名 .env 文件覆盖）：
-#   NAVI_ADMIN_PASSWORD  首次初始化管理员密码，仅在数据库为空时生效
+#   NAVI_ADMIN_PASSWORD  首次初始化管理员密码，仅在数据库为空时生效；留空则随机生成并打印到日志
 #   NAVI_SESSION_HOURS   会话时长（小时），默认 168
 #   NAVI_ICON_FETCH      是否后台抓取标题与图标，默认 true
 #   NAVI_LOG_LEVEL       日志级别 debug/info/warn/error，默认 info
@@ -33,7 +33,8 @@ services:
       NAVI_SESSION_HOURS: "${NAVI_SESSION_HOURS:-168}"
       NAVI_ICON_FETCH: "${NAVI_ICON_FETCH:-true}"
       NAVI_LOG_LEVEL: "${NAVI_LOG_LEVEL:-info}"
-      NAVI_ADMIN_PASSWORD: "${NAVI_ADMIN_PASSWORD:-admin1234}"
+      # 不配置时首次启动会随机生成初始密码并打印在容器日志中：docker compose logs navi
+      NAVI_ADMIN_PASSWORD: "${NAVI_ADMIN_PASSWORD:-}"
       TZ: "${TZ:-Asia/Shanghai}"
     volumes:
       # 命名卷继承镜像内 /data 的属主，非 root 用户可直接写入。
