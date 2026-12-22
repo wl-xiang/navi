@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -150,6 +151,43 @@ func TestImportRejectsInvalidRecords(t *testing.T) {
 	}
 	if result.Links != 1 {
 		t.Fatalf("导入数量=%d", result.Links)
+	}
+}
+
+// TestImportSkipsInvalidBookmarks 浏览器书签里的非法地址只跳过，不应让整份导入失败。
+func TestImportSkipsInvalidBookmarks(t *testing.T) {
+	ctx := context.Background()
+	s, userID := testStore(t)
+	html := `<!DOCTYPE NETSCAPE-Bookmark-file-1>
+<DL><p>
+<DT><H3>工具</H3>
+<DL><p>
+<DT><A HREF="https://ok.example.com">正常</A>
+<DT><A HREF="javascript:alert(1)">脚本</A>
+<DT><A HREF="chrome://settings">内部页</A>
+<DT><A HREF="https://second.example.com">第二条</A>
+</DL><p>
+<DT><A HREF="about:blank">顶层非法</A>
+</DL><p>`
+	result, err := s.Import(ctx, userID, []byte(html))
+	if err != nil {
+		t.Fatalf("含非法书签的导入不应整体失败：%v", err)
+	}
+	if result.Links != 2 || result.Skipped != 3 {
+		t.Fatalf("导入结果=%+v，期望 2 条有效、3 条跳过", result)
+	}
+	links, err := s.Links(ctx, userID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	imported := 0
+	for _, l := range links {
+		if strings.Contains(l.URL, ".example.com") {
+			imported++
+		}
+	}
+	if imported != 2 {
+		t.Fatalf("实际落库导入卡片数=%d", imported)
 	}
 }
 

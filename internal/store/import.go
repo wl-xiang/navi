@@ -219,6 +219,9 @@ func (s *Store) Import(ctx context.Context, userID int64, data []byte) (ImportRe
 		if len(exported.Links) > 5000 {
 			return ImportResult{}, fmt.Errorf("最多导入 5000 条记录")
 		}
+		if len(exported.Groups) > 2000 {
+			return ImportResult{}, fmt.Errorf("分组数量超过 2000 个上限")
+		}
 		return s.importJSON(ctx, userID, exported)
 	}
 	nodes, err := parseBookmarks(data)
@@ -280,7 +283,7 @@ func (s *Store) importJSON(ctx context.Context, userID int64, data ExportData) (
 				}
 				groupID = ungrouped
 			}
-			created, err := importOneLink(ctx, tx, userID, groupID, item)
+			created, err := importOneLink(ctx, tx, userID, groupID, item, true)
 			if err != nil {
 				return err
 			}
@@ -305,7 +308,7 @@ func (s *Store) importBookmarks(ctx context.Context, userID int64, root importNo
 		var add func(importNode, int64, int) error
 		add = func(node importNode, parent int64, depth int) error {
 			for _, g := range node.Groups {
-				id, created, err := ensureImportGroup(ctx, tx, userID, g.Name, parent, int64((result.Groups+1)*1024), 0, "manual")
+				id, created, err := ensureImportGroup(ctx, tx, userID, g.Name, parent, 0, 0, "manual")
 				if err != nil {
 					return err
 				}
@@ -320,7 +323,7 @@ func (s *Store) importBookmarks(ctx context.Context, userID int64, root importNo
 					var merge func(importNode) error
 					merge = func(n importNode) error {
 						for _, item := range n.Links {
-							ok, err := importOneLink(ctx, tx, userID, id, item)
+							ok, err := importOneLink(ctx, tx, userID, id, item, false)
 							if err != nil {
 								return err
 							}
@@ -349,7 +352,7 @@ func (s *Store) importBookmarks(ctx context.Context, userID int64, root importNo
 						return err
 					}
 				}
-				ok, err := importOneLink(ctx, tx, userID, linkGroup, item)
+				ok, err := importOneLink(ctx, tx, userID, linkGroup, item, false)
 				if err != nil {
 					return err
 				}
@@ -369,10 +372,7 @@ func (s *Store) importBookmarks(ctx context.Context, userID int64, root importNo
 	return result, nil
 }
 func ensureImportGroup(ctx context.Context, tx *sql.Tx, userID int64, name string, parent, sortKey int64, columns int, mode string) (int64, bool, error) {
-	name = strings.TrimSpace(name)
-	if name == "" {
-		name = "导入的书签"
-	}
+	name = normalizeImportGroupName(name)
 	var id int64
 	err := tx.QueryRowContext(ctx, "SELECT id FROM groups WHERE user_id=? AND name=? AND parent_id=? AND deleted_at=''", userID, name, parent).Scan(&id)
 	if err == nil {
@@ -380,6 +380,12 @@ func ensureImportGroup(ctx context.Context, tx *sql.Tx, userID int64, name strin
 	}
 	if err != sql.ErrNoRows {
 		return 0, false, err
+	}
+	if sortKey <= 0 {
+		sortKey, err = nextGroupSortKey(ctx, tx, userID, parent)
+		if err != nil {
+			return 0, false, err
+		}
 	}
 	if mode != "name" && mode != "clicks" && mode != "recent" {
 		mode = "manual"
@@ -396,8 +402,25 @@ func ensureImportGroup(ctx context.Context, tx *sql.Tx, userID int64, name strin
 	return id, true, nil
 }
 
+// normalizeImportGroupName 把外部书签文件夹名收敛到站内分组规则：非空、≤50 字、不占用保留名。
+func normalizeImportGroupName(name string) string {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return "导入的书签"
+	}
+	if name == "未分组" {
+		return "未分组（导入）"
+	}
+	if runes := []rune(name); len(runes) > 50 {
+		name = string(runes[:50])
+	}
+	return name
+}
+
 // importOneLink 复用与正常创建一致的卡片校验，导入不再是绕过业务规则的旁路。
-func importOneLink(ctx context.Context, tx *sql.Tx, userID, groupID int64, item ExportLink) (bool, error) {
+// strict=true（navi JSON 往返）时非法记录按错误处理；strict=false（外部书签 HTML）时
+// 单条非法记录（例如 javascript:/chrome:// 地址）只跳过并计数，不让整份导入回滚。
+func importOneLink(ctx context.Context, tx *sql.Tx, userID, groupID int64, item ExportLink, strict bool) (bool, error) {
 	source := item.IconSource
 	key := item.IconKey
 	switch {
@@ -411,6 +434,9 @@ func importOneLink(ctx context.Context, tx *sql.Tx, userID, groupID int64, item 
 	input := LinkInput{GroupID: groupID, Title: item.Title, URL: item.URL, AltURL: item.AltURL, Remark: item.Remark, Visibility: item.Visibility, IconSource: source, IconKey: key}
 	input, info, err := validateLinkInput(input)
 	if err != nil {
+		if !strict {
+			return false, nil
+		}
 		return false, err
 	}
 	if input.Visibility == "grouped" {
@@ -419,6 +445,9 @@ func importOneLink(ctx context.Context, tx *sql.Tx, userID, groupID int64, item 
 			return false, err
 		}
 		if groupName == "未分组" {
+			if !strict {
+				return false, nil
+			}
 			return false, fmt.Errorf("未分组中的卡片不能设为分组可见")
 		}
 	}

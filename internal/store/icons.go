@@ -106,19 +106,33 @@ func (s *Store) UpdateFetchedIcon(ctx context.Context, linkID int64, token, titl
 }
 
 // MarkFetchFailed 标记抓取失败，同样要求代号匹配，避免旧请求覆盖新状态。
+// 自动抓取失败回退为字母图标；用户显式填写的图标地址（icon_source=url）保留，
+// 仅标记失败状态，避免一次临时故障就永久丢掉配置。
 func (s *Store) MarkFetchFailed(ctx context.Context, linkID int64, token string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_, err := s.db.ExecContext(ctx, "UPDATE links SET icon_source='letter',icon_key='',fetch_state='failed',fetch_token='',updated_at=? WHERE id=? AND fetch_token=?", Now(), linkID, token)
+	_, err := s.db.ExecContext(ctx, "UPDATE links SET icon_key=CASE WHEN icon_source='url' THEN icon_key ELSE '' END,fetch_state='failed',fetch_token='',updated_at=? WHERE id=? AND fetch_token=?", Now(), linkID, token)
 	return err
 }
 
-// MarkFetchSkipped 在关闭后台抓取时，把等待抓取的卡片直接落到可用状态。
+// MarkFetchSkipped 在关闭后台抓取时，把等待自动抓取的卡片直接落到可用状态。
+// 只处理 icon_source=auto，不能动用户显式设置的图标地址。
 func (s *Store) MarkFetchSkipped(ctx context.Context, linkID int64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_, err := s.db.ExecContext(ctx, "UPDATE links SET icon_source='letter',icon_key='',fetch_state='done',fetch_token='',updated_at=? WHERE id=? AND fetch_state='pending'", Now(), linkID)
+	_, err := s.db.ExecContext(ctx, "UPDATE links SET icon_source='letter',icon_key='',fetch_state='done',fetch_token='',updated_at=? WHERE id=? AND icon_source='auto' AND fetch_state='pending'", Now(), linkID)
 	return err
+}
+
+// PendingFetchLinks 返回仍处于待抓取状态的卡片，供服务启动后继续未完成的抓取。
+func (s *Store) PendingFetchLinks(ctx context.Context) ([]Link, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	rows, err := s.db.QueryContext(ctx, "SELECT "+linkColumns+" FROM links WHERE deleted_at='' AND fetch_state='pending' AND icon_source IN('auto','url') ORDER BY updated_at,id")
+	if err != nil {
+		return nil, err
+	}
+	return scanLinks(rows)
 }
 
 func (s *Store) SaveFile(data []byte, contentType string) (string, error) {

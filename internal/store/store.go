@@ -31,6 +31,15 @@ type Store struct {
 }
 
 func Open(dataDir string) (*Store, error) {
+	store, err := openStore(dataDir, true)
+	if err != nil {
+		return nil, err
+	}
+	return store, nil
+}
+
+// openStore 打开数据目录；校验用的临时库传 startTasks=false，避免创建用不到的任务上下文。
+func openStore(dataDir string, startTasks bool) (*Store, error) {
 	if err := os.MkdirAll(filepath.Join(dataDir, "files"), 0o750); err != nil {
 		return nil, err
 	}
@@ -49,7 +58,9 @@ func Open(dataDir string) (*Store, error) {
 		return nil, err
 	}
 	store := &Store{db: db, dataDir: absolute}
-	store.startTasks()
+	if startTasks {
+		store.startTasks()
+	}
 	return store, nil
 }
 
