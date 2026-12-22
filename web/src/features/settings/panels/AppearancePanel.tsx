@@ -48,7 +48,7 @@ export function AppearancePanel({ user, onPreferences }: { user: User; onPrefere
       <div className="radius-editor">
         <div className="radius-preview" aria-hidden="true"><span><i /></span></div>
         <label htmlFor="radius-range"><span>基础圆角 <strong>{radiusDraft}px</strong></span><input id="radius-range" type="range" min="8" max="24" step="1" value={radiusDraft} onChange={event => { const value = Number(event.target.value); setRadiusDraft(value); setRadius(value) }} /></label>
-        <Button size="sm" loading={savingRadius} disabled={radiusDraft === prefs.radius} onClick={() => void saveRadius()}><Check size={14} />应用圆角</Button>
+        <Button loading={savingRadius} disabled={radiusDraft === prefs.radius} onClick={() => void saveRadius()}><Check size={15} />应用圆角</Button>
       </div>
     </div>
     <div className="setting-row">
