@@ -16,6 +16,7 @@ import (
 
 	"golang.org/x/term"
 	"navi/internal/api"
+	"navi/internal/auth"
 	"navi/internal/config"
 	"navi/internal/store"
 )
@@ -64,14 +65,31 @@ func run() error {
 		return err
 	}
 	defer s.Close()
+	initialized, err := s.HasUsers(context.Background())
+	if err != nil {
+		return err
+	}
+	generated := false
+	if !initialized && cfg.AdminPassword == "" {
+		if cfg.AdminPassword, err = auth.RandomPassword(); err != nil {
+			return err
+		}
+		generated = true
+	}
 	if err = s.EnsureDefaultAdmin(context.Background(), cfg.AdminPassword); err != nil {
 		return err
 	}
+	if generated {
+		slog.Warn("首次启动已创建管理员 admin，并生成随机初始密码，请登录后尽快修改", "username", "admin", "password", cfg.AdminPassword)
+	}
 	handler := api.NewServer(s, cfg)
-	server := &http.Server{Addr: cfg.Address(), Handler: handler, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 60 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 120 * time.Second}
+	// 抓取图标与导入大备份都可能超过 60 秒，写超时交给各处理函数自己控制，避免长请求被服务器提前掐断。
+	server := &http.Server{Addr: cfg.Address(), Handler: handler, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 10 * time.Minute, WriteTimeout: 0, IdleTimeout: 120 * time.Second}
 	stopCleanup := make(chan struct{})
 	defer close(stopCleanup)
 	go func() {
+		_ = s.CleanupTrash(context.Background())
+		_ = s.CleanupSessions(context.Background())
 		ticker := time.NewTicker(24 * time.Hour)
 		defer ticker.Stop()
 		for {

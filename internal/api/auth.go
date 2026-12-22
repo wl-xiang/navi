@@ -1,6 +1,7 @@
 package api
 
 import (
+	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -20,24 +21,32 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &input) {
 		return
 	}
-	key := strings.ToLower(strings.TrimSpace(input.Username))
+	// 按来源 IP + 用户名限流：同一账号被不同来源尝试时互不影响，也避免仅凭用户名就能把管理员锁死。
+	key := clientIP(r) + "|" + strings.ToLower(strings.TrimSpace(input.Username))
+	now := time.Now()
 	s.loginMu.Lock()
+	for k, item := range s.logins {
+		if now.Sub(item.LastSeen) > 30*time.Minute && now.After(item.LockedUntil) {
+			delete(s.logins, k)
+		}
+	}
 	attempt := s.logins[key]
-	if attempt != nil && time.Now().Before(attempt.LockedUntil) {
+	if attempt == nil {
+		attempt = &loginAttempt{}
+		s.logins[key] = attempt
+	}
+	attempt.LastSeen = now
+	if now.Before(attempt.LockedUntil) {
 		s.loginMu.Unlock()
 		errorResponse(w, http.StatusTooManyRequests, "locked", "尝试次数过多，请 5 分钟后再试")
 		return
 	}
+	// 在锁内先计数再校验密码，并发请求无法绕过 5 次上限。
+	attempt.Failures++
 	s.loginMu.Unlock()
 	u, err := s.store.Authenticate(r.Context(), input.Username, input.Password)
 	if err != nil {
 		s.loginMu.Lock()
-		attempt = s.logins[key]
-		if attempt == nil {
-			attempt = &loginAttempt{}
-			s.logins[key] = attempt
-		}
-		attempt.Failures++
 		if attempt.Failures >= 5 {
 			attempt.LockedUntil = time.Now().Add(5 * time.Minute)
 			attempt.Failures = 0
@@ -56,6 +65,15 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	}
 	setSessionCookie(w, r, token, s.cfg.SessionHours*3600)
 	jsonResponse(w, http.StatusOK, u)
+}
+
+// clientIP 只信任连接对端地址，不读取可伪造的 X-Forwarded-For，避免通过伪造请求头绕过限流。
+func clientIP(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
 }
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.currentUser(w, r); !ok {

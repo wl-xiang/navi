@@ -197,9 +197,16 @@ func TestNavigationContracts(t *testing.T) {
 	public = decode[store.PublicData](t, mustCall(t, anonymous, "GET", base+"/api/public/links", nil, 200))
 	for _, item := range public.Groups {
 		for _, link := range item.Links {
-			if link.UserID == memberUser.ID {
+			if link.Title == "成员公开" {
 				t.Fatal("被禁用用户的公开卡片仍显示")
 			}
+		}
+	}
+	// 公开接口只下发最小字段，不应包含归属用户、访问统计等内部信息。
+	publicMinimalRaw := string(mustCall(t, anonymous, "GET", base+"/api/public/links", nil, 200))
+	for _, field := range []string{"click_count", "last_opened_at", "user_id", "sort_key", "check_state"} {
+		if containsField(publicMinimalRaw, field) {
+			t.Fatalf("公开卡片泄露字段 %s：%s", field, publicMinimalRaw)
 		}
 	}
 	mustCall(t, admin, "DELETE", fmt.Sprintf("%s/api/users/%d", base, me.ID), nil, 400)
@@ -328,5 +335,36 @@ func TestBackupRestore(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("恢复后数据缺失")
+	}
+}
+
+// TestLoginLockoutIsAtomic 连续失败 5 次后即使密码正确也先被锁定，防止并发尝试绕过上限。
+func TestLoginLockoutIsAtomic(t *testing.T) {
+	app := newTestApp(t)
+	base := app.server.URL
+	client := newClient(t)
+	for i := 0; i < 5; i++ {
+		mustCall(t, client, "POST", base+"/api/auth/login", map[string]string{"username": "admin", "password": "wrong-password"}, 401)
+	}
+	mustCall(t, client, "POST", base+"/api/auth/login", map[string]string{"username": "admin", "password": "admin1234"}, 429)
+}
+
+// TestUnknownAPIRouteAndFaviconRedirect 未匹配的 /api/ 路径返回 JSON 404，/favicon.ico 重定向到站点 SVG 图标。
+func TestUnknownAPIRouteAndFaviconRedirect(t *testing.T) {
+	app := newTestApp(t)
+	base := app.server.URL
+	anonymous := newClient(t)
+	raw := mustCall(t, anonymous, "GET", base+"/api/does-not-exist", nil, 404)
+	if !containsField(string(raw), "not_found") {
+		t.Fatalf("未知接口未返回 JSON 错误：%s", raw)
+	}
+	noRedirect := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, err := noRedirect.Get(base + "/favicon.ico")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusMovedPermanently || resp.Header.Get("Location") != "/favicon.svg" {
+		t.Fatalf("/favicon.ico 响应错误：%d %s", resp.StatusCode, resp.Header.Get("Location"))
 	}
 }

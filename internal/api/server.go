@@ -26,6 +26,8 @@ type Server struct {
 	fetcher  *favicon.Fetcher
 	mux      *http.ServeMux
 	fetchSem chan struct{}
+	fetchMu  sync.Mutex
+	fetching map[int64]string
 	loginMu  sync.Mutex
 	logins   map[string]*loginAttempt
 	checkMu  sync.Mutex
@@ -34,6 +36,7 @@ type Server struct {
 type loginAttempt struct {
 	Failures    int
 	LockedUntil time.Time
+	LastSeen    time.Time
 }
 type CheckStatus struct {
 	Running     bool   `json:"running"`
@@ -43,8 +46,9 @@ type CheckStatus struct {
 }
 
 func NewServer(s *store.Store, cfg config.Config) http.Handler {
-	server := &Server{store: s, cfg: cfg, fetcher: favicon.NewFetcher(), mux: http.NewServeMux(), fetchSem: make(chan struct{}, 4), logins: map[string]*loginAttempt{}, checks: map[int64]*CheckStatus{}}
+	server := &Server{store: s, cfg: cfg, fetcher: favicon.NewFetcher(), mux: http.NewServeMux(), fetchSem: make(chan struct{}, 4), fetching: map[int64]string{}, logins: map[string]*loginAttempt{}, checks: map[int64]*CheckStatus{}}
 	server.routes()
+	go server.resumePendingFetches()
 	return server.recoverMiddleware(server.availableMiddleware(server.originMiddleware(server.mux)))
 }
 func (s *Server) routes() {
@@ -101,6 +105,13 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /files/{key}", s.downloadFile)
 	s.mux.HandleFunc("POST /api/backup", s.backup)
 	s.mux.HandleFunc("POST /api/restore", s.restore)
+	// 未匹配的 /api/ 路径返回 JSON 404，避免落到前端页面把 HTML 当 JSON 解析。
+	s.mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
+		errorResponse(w, http.StatusNotFound, "not_found", "接口不存在")
+	})
+	s.mux.HandleFunc("GET /favicon.ico", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/favicon.svg", http.StatusMovedPermanently)
+	})
 	s.mux.Handle("/", webassets.Handler())
 }
 func (s *Server) recoverMiddleware(next http.Handler) http.Handler {
@@ -209,12 +220,12 @@ func requestLimit(w http.ResponseWriter, r *http.Request, max int64) bool {
 	return true
 }
 
-// afterWrite 处理卡片写入后的图标状态：关闭后台抓取时直接落到可用状态，否则排队抓取。
+// afterWrite 处理卡片写入后的图标状态：关闭自动抓取时直接落到可用状态，否则排队抓取。
 func (s *Server) afterWrite(ctx context.Context, userID int64, link store.Link) store.Link {
 	if link.IconSource != "auto" && link.IconSource != "url" {
 		return link
 	}
-	if !s.cfg.IconFetch {
+	if link.IconSource == "auto" && !s.cfg.IconFetch {
 		if err := s.store.MarkFetchSkipped(ctx, link.ID); err == nil {
 			if updated, err := s.store.Link(ctx, userID, link.ID); err == nil {
 				return updated
@@ -226,17 +237,54 @@ func (s *Server) afterWrite(ctx context.Context, userID int64, link store.Link) 
 	return link
 }
 
+// resumePendingFetches 在服务启动后继续上次进程退出前未完成的图标抓取，
+// 否则「抓取中」的卡片会一直停在 pending 状态。
+func (s *Server) resumePendingFetches() {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	links, err := s.store.PendingFetchLinks(ctx)
+	if err != nil {
+		return
+	}
+	for _, link := range links {
+		if link.IconSource == "auto" && !s.cfg.IconFetch {
+			continue
+		}
+		s.queueFetch(link)
+	}
+}
+
 // queueFetch 排队抓取图标；每次抓取带独立代号，过期响应不会覆盖更新的结果。
+// 同一张卡片、同一抓取目标只保留一个在途任务，避免重复写盘与 goroutine 堆积。
 func (s *Server) queueFetch(link store.Link) {
 	if link.IconSource != "auto" && link.IconSource != "url" {
+		return
+	}
+	if link.IconSource == "auto" && !s.cfg.IconFetch {
 		return
 	}
 	taskCtx, allowed := s.store.BeginTask()
 	if !allowed {
 		return
 	}
+	signature := link.IconSource + "|" + link.URL + "|" + link.IconKey
+	s.fetchMu.Lock()
+	if s.fetching[link.ID] == signature {
+		s.fetchMu.Unlock()
+		s.store.EndTask()
+		return
+	}
+	s.fetching[link.ID] = signature
+	s.fetchMu.Unlock()
 	go func() {
 		defer s.store.EndTask()
+		defer func() {
+			s.fetchMu.Lock()
+			if s.fetching[link.ID] == signature {
+				delete(s.fetching, link.ID)
+			}
+			s.fetchMu.Unlock()
+		}()
 		select {
 		case s.fetchSem <- struct{}{}:
 		case <-taskCtx.Done():

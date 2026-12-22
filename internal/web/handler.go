@@ -26,11 +26,13 @@ func Handler() http.Handler {
 			_, _ = w.Write(content)
 			return
 		}
+		// 同一 URL 会根据 Accept-Encoding 返回压缩或未压缩版本，两种分支都要声明 Vary；
+		// 否则中间缓存可能把 gzip 响应发给不支持压缩的客户端。
+		w.Header().Add("Vary", "Accept-Encoding")
 		if strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
 			if compressed, err := files.ReadFile("dist/index.html.gz"); err == nil {
 				w.Header().Set("Content-Encoding", "gzip")
 				w.Header().Set("Content-Type", "text/html; charset=utf-8")
-				w.Header().Set("Vary", "Accept-Encoding")
 				_, _ = w.Write(compressed)
 				return
 			}

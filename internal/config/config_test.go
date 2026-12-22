@@ -45,3 +45,19 @@ func TestParseUsesEnvDataDir(t *testing.T) {
 		t.Fatalf("DataDir = %q，期望 %q", cfg.DataDir, custom)
 	}
 }
+
+// TestParseHasNoBuiltinAdminPassword 不再内置固定管理员密码：留空表示首次启动随机生成。
+func TestParseHasNoBuiltinAdminPassword(t *testing.T) {
+	t.Setenv("NAVI_ADMIN_PASSWORD", "")
+	cfg, err := Parse(nil, io.Discard)
+	if err != nil {
+		t.Fatalf("Parse 失败: %v", err)
+	}
+	if cfg.AdminPassword != "" {
+		t.Fatalf("默认管理员密码应为空，实际 %q", cfg.AdminPassword)
+	}
+	t.Setenv("NAVI_ADMIN_PASSWORD", "short")
+	if _, err = Parse(nil, io.Discard); err == nil {
+		t.Fatal("显式配置过短的管理员密码应被拒绝")
+	}
+}

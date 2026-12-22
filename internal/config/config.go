@@ -50,7 +50,7 @@ func withinDir(path, parent string) bool {
 }
 
 func Parse(args []string, output io.Writer) (Config, error) {
-	cfg := Config{Port: 8080, DataDir: defaultDataDir(), SessionHours: 168, IconFetch: true, AdminPassword: "admin1234", LogLevel: "info"}
+	cfg := Config{Port: 8080, DataDir: defaultDataDir(), SessionHours: 168, IconFetch: true, LogLevel: "info"}
 	cfg.DataDir = env("NAVI_DATA_DIR", cfg.DataDir)
 	cfg.AdminPassword = env("NAVI_ADMIN_PASSWORD", cfg.AdminPassword)
 	cfg.LogLevel = env("NAVI_LOG_LEVEL", cfg.LogLevel)
@@ -83,8 +83,8 @@ func Parse(args []string, output io.Writer) (Config, error) {
 	if cfg.SessionHours < 1 {
 		return cfg, fmt.Errorf("会话时长必须大于 0")
 	}
-	if len(cfg.AdminPassword) < 8 {
-		return cfg, fmt.Errorf("默认管理员密码至少 8 位")
+	if cfg.AdminPassword != "" && len(cfg.AdminPassword) < 8 {
+		return cfg, fmt.Errorf("初始管理员密码至少 8 位")
 	}
 	switch strings.ToLower(strings.TrimSpace(cfg.LogLevel)) {
 	case "debug", "info", "warn", "error":

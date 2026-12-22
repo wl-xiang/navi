@@ -56,6 +56,15 @@ func RandomToken() (string, error) {
 	}
 	return hex.EncodeToString(value), nil
 }
+
+// RandomPassword 生成高熵初始密码（16 位十六进制，64 bit 熵），用于首次启动没有配置密码时。
+func RandomPassword() (string, error) {
+	value := make([]byte, 8)
+	if _, err := rand.Read(value); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(value), nil
+}
 func HashToken(token string) string {
 	sum := sha256.Sum256([]byte(token))
 	return hex.EncodeToString(sum[:])
