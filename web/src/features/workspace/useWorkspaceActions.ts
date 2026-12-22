@@ -95,7 +95,10 @@ export function useLinkActions(params: { links: Link[]; invalidate: () => void }
     try {
       await api.post('/api/links/batch-delete', { ids })
       invalidate()
-      toast('所选卡片已移入回收站')
+      toast(`已将 ${ids.length} 张卡片移入回收站`, 'success', {
+        label: '撤销',
+        run: () => { void api.post('/api/trash/restore', { ids, kind: 'link' }).then(invalidate) },
+      })
     } catch (error) {
       queryClient.setQueryData(['links'], previous)
       invalidate()
@@ -125,7 +128,14 @@ export function useGroupActions(params: { invalidate: () => void }) {
     try {
       await api.delete(`/api/groups/${group.id}?move_links=${move}`)
       invalidate()
-      toast(move ? '分组已删除，卡片移到未分组' : '分组及卡片已移入回收站')
+      if (move) {
+        toast('分组已删除，卡片移到未分组')
+      } else {
+        toast('分组及卡片已移入回收站', 'success', {
+          label: '撤销',
+          run: () => { void api.post('/api/trash/restore', { ids: [group.id], kind: 'group' }).then(invalidate) },
+        })
+      }
     } catch (error) {
       toast(error instanceof Error ? error.message : '删除失败', 'error')
     }

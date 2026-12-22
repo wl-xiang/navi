@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { DndContext, DragOverlay, KeyboardSensor, PointerSensor, TouchSensor, closestCenter, useDroppable, useSensor, useSensors } from '@dnd-kit/core'
 import { SortableContext, sortableKeyboardCoordinates, verticalListSortingStrategy } from '@dnd-kit/sortable'
 import { useQueryClient } from '@tanstack/react-query'
@@ -15,6 +15,7 @@ import { GroupSection } from '../groups/GroupSection'
 import { BatchAddDialog, GroupDialog, MemberDialog } from '../groups/GroupDialog'
 import { SettingsDialog } from '../settings/SettingsDialog'
 import { useUI } from '../theme/UIProvider'
+import { ThemeToggle } from '../theme/ThemeToggle'
 import { useWorkspaceData } from './useWorkspaceData'
 import { usePreferences } from './usePreferences'
 import { useGroupActions, useLinkActions } from './useWorkspaceActions'
@@ -45,13 +46,29 @@ export function Workspace({ user, onPublic, onLogout }: { user: User; onPublic: 
   const [groupDialog, setGroupDialog] = useState(false), [editingGroup, setEditingGroup] = useState<Group | null>(null), [fixedParent, setFixedParent] = useState<number | undefined>(), [memberGroup, setMemberGroup] = useState<Group | null>(null), [deleteGroup, setDeleteGroup] = useState<Group | null>(null)
   const [batchDialog, setBatchDialog] = useState(false), [settingsOpen, setSettingsOpen] = useState(false), [settingsTab, setSettingsTab] = useState('account')
   const [selected, setSelected] = useState<Set<number>>(new Set()), [selectionMode, setSelectionMode] = useState(false), [dropActive, setDropActive] = useState(false)
-  const [collapsedSmart, setCollapsedSmart] = useState<Set<string>>(new Set())
+  // 常用 / 最近添加两个智能区默认折叠，折叠状态记在本地，老用户也能看到更多分组内容。
+  const [collapsedSmart, setCollapsedSmart] = useState<Set<string>>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('navi-smart-collapsed') || 'null') as unknown
+      if (Array.isArray(saved)) return new Set(saved.filter((item): item is string => typeof item === 'string'))
+    } catch { /* 忽略损坏的本地缓存 */ }
+    return new Set(['frequent', 'recent'])
+  })
+  const toggleSmart = (id: string) => setCollapsedSmart(current => {
+    const next = new Set(current)
+    if (next.has(id)) next.delete(id)
+    else next.add(id)
+    try { localStorage.setItem('navi-smart-collapsed', JSON.stringify([...next])) } catch { /* 忽略隐私模式写入失败 */ }
+    return next
+  })
   const [path, setPath] = useState(currentPath())
-  const fetchAttempts = useRef<Record<number, number>>({})
+  const searchRef = useRef<HTMLInputElement>(null)
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }), useSensor(TouchSensor, { activationConstraint: { delay: 180, tolerance: 8 } }), useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }))
 
   const filtering = !!search.trim() || filter !== 'all'
-  const ownVisible = useMemo(() => links.filter(link => matchesLink(link, search, filter)), [links, search, filter])
+  // 搜索同时覆盖备用网址与所属分组名，避免记得分组名却记不清卡片标题时搜不到。
+  const groupNameByID = useMemo(() => new Map(flatGroups.map(group => [group.id, group.name])), [flatGroups])
+  const ownVisible = useMemo(() => links.filter(link => matchesLink(link, search, filter, groupNameByID.get(link.group_id) || '')), [links, search, filter, groupNameByID])
   const sharedVisible = useMemo(() => shared.map(item => ({ ...item, links: item.links.filter(link => matchesLink({ ...link, shared: true }, search, filter)) })).filter(item => !prefs.hidden_shared_groups.includes(item.group.id)), [shared, search, filter, prefs.hidden_shared_groups])
   const frequent = useMemo(() => (prefs.show_frequent && !filtering ? [...links].filter(link => link.click_count > 0).sort((a, b) => b.click_count - a.click_count).slice(0, 8) : []), [links, filtering, prefs.show_frequent])
   const recent = useMemo(() => (prefs.show_recent && !filtering ? [...links].sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, 8) : []), [links, filtering, prefs.show_recent])
@@ -67,17 +84,23 @@ export function Workspace({ user, onPublic, onLogout }: { user: User; onPublic: 
     setInitialTitle(params.get('title') || '')
     setLinkDialog(true)
   }, [path])
+  // 图标抓取在后台恢复并去重，前端只要还有 pending 就持续轮询，不再 3 次后放弃让卡片永远停在「抓取中」。
+  const hasPending = links.some(link => link.fetch_state === 'pending')
   useEffect(() => {
-    const pending = links.filter(link => link.fetch_state === 'pending' && (fetchAttempts.current[link.id] || 0) < 3)
-    if (!pending.length) return
-    const timer = setTimeout(() => {
-      pending.forEach(link => { fetchAttempts.current[link.id] = (fetchAttempts.current[link.id] || 0) + 1 })
-      void linksQuery.refetch()
-    }, 1000)
-    return () => clearTimeout(timer)
-  }, [links])
+    if (!hasPending) return
+    const timer = window.setInterval(() => { void linksQuery.refetch() }, 1500)
+    return () => window.clearInterval(timer)
+  }, [hasPending, linksQuery])
   useEffect(() => {
-    const key = (event: KeyboardEvent) => { if (event.key === 'Escape') { setSelected(new Set()); setSelectionMode(false) } }
+    const key = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') { setSelected(new Set()); setSelectionMode(false); return }
+      if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey) return
+      const target = event.target as HTMLElement | null
+      if (target && (target.closest('input, textarea, select, [contenteditable="true"]') || target.isContentEditable)) return
+      event.preventDefault()
+      searchRef.current?.focus()
+      searchRef.current?.select()
+    }
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
   }, [])
@@ -121,6 +144,7 @@ export function Workspace({ user, onPublic, onLogout }: { user: User; onPublic: 
   }, [groups, filtering])
 
   const openSettings = (tab = 'account') => { setSettingsTab(tab); setSettingsOpen(true) }
+  const jumpToGroup = (id: number) => { setActiveGroup(id); document.getElementById(`group-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }
   // 折叠状态：筛选期间自动展开，避免命中的卡片被折叠分组藏起来。
   const isCollapsed = (id: number) => !filtering && prefs.collapsed_groups.includes(id)
   const toggleGroup = (id: number) => {
@@ -143,7 +167,14 @@ export function Workspace({ user, onPublic, onLogout }: { user: User; onPublic: 
     setInitialTitle('')
     setLinkDialog(true)
   }
-  const handleSaveLink = (form: LinkForm, iconFile: File | null) => saveLink(form, iconFile, editingLink)
+  const handleSaveLink = async (form: LinkForm, iconFile: File | null) => {
+    await saveLink(form, iconFile, editingLink)
+    if (currentPath() === '/add') {
+      // 从书签栏小窗打开 /add 时保存后直接关闭窗口；浏览器不允许关闭的标签页则回到工作区。
+      window.close()
+      window.setTimeout(() => { if (!window.closed) navigate('/', true) }, 150)
+    }
+  }
   const hideShared = async (group: Group) => { await savePreferences({ ...prefs, hidden_shared_groups: [...new Set([...prefs.hidden_shared_groups, group.id])] }).catch(() => undefined) }
   const handleBatchUpdate = async (patch: { group_id?: number; visibility?: Visibility }) => {
     await batchUpdate(selected, patch)
@@ -172,8 +203,8 @@ export function Workspace({ user, onPublic, onLogout }: { user: User; onPublic: 
 
   const renderSmart = (id: string, title: string, items: Link[], Icon: typeof Clock3) => {
     const collapsed = collapsedSmart.has(id)
-    const toggle = () => setCollapsedSmart(current => { const next = new Set(current); if (next.has(id)) next.delete(id); else next.add(id); return next })
-    return <section className="smart-section"><button type="button" className="smart-heading" aria-expanded={!collapsed} onClick={toggle}><Icon size={19} /><h2>{title}</h2><span className="smart-count">{items.length} 张卡片</span>{collapsed ? <ChevronRight size={17} /> : <ChevronDown size={17} />}</button>{!collapsed && <div className={`link-grid ${prefs.card_view}`}>{items.map(link => <LinkCard key={link.id} link={link} view={prefs.card_view} groups={flatGroups} selected={selected.has(link.id)} selectionMode={selectionMode} onSelect={() => selectLink(link.id)} onEdit={() => { setEditingLink(link); setLinkDialog(true) }} onDelete={() => void deleteLink(link)} onPatch={patch => void patchLink(link, patch)} />)}</div>}</section>
+    const toggle = () => toggleSmart(id)
+    return <section className="smart-section"><button type="button" className="smart-heading" aria-expanded={!collapsed} onClick={toggle}><Icon size={19} /><h2>{title}</h2><span className="smart-count">{items.length} 张卡片</span>{collapsed ? <ChevronRight size={17} /> : <ChevronDown size={17} />}</button>{!collapsed && <div className={`link-grid ${prefs.card_view}`}>{items.map(link => <LinkCard key={link.id} link={link} view={prefs.card_view} groups={flatGroups} query={search} selected={selected.has(link.id)} selectionMode={selectionMode} onSelect={() => selectLink(link.id)} onEdit={() => { setEditingLink(link); setLinkDialog(true) }} onDelete={() => void deleteLink(link)} onPatch={patch => void patchLink(link, patch)} />)}</div>}</section>
   }
 
   if (groupsQuery.isLoading || linksQuery.isLoading) return <Spinner label="正在整理你的导航" />
@@ -184,26 +215,30 @@ export function Workspace({ user, onPublic, onLogout }: { user: User; onPublic: 
     <div className="page-background" style={prefs.background ? { backgroundImage: `url(/files/${prefs.background})` } : undefined} /><div className="ambient" />
     <header className="app-header glass">
       <button className="header-brand" onClick={onPublic} aria-label="查看公开页">{settingsQuery.data?.site_logo ? <img src={`/files/${settingsQuery.data.site_logo}`} alt="" /> : <span className="brand-mark">N</span>}<strong>{settingsQuery.data?.site_title || 'Navi'}</strong></button>
-      <div className="header-search"><div className="search-box"><Search size={18} /><Input value={search} onChange={e => setSearch(e.target.value)} placeholder="搜索标题、网址、备注或域名" aria-label="搜索我的卡片" /></div></div>
+      <div className="header-search"><div className="search-box"><Search size={18} /><Input ref={searchRef} value={search} onChange={e => setSearch(e.target.value)} placeholder="搜索标题、网址、备注、域名或分组（按 / 聚焦）" aria-label="搜索我的卡片" aria-keyshortcuts="/" /></div></div>
       <div className="header-actions">
         <div className="segmented" aria-label="卡片显示方式">{([['detail', List, '详细'], ['compact', LayoutList, '简洁'], ['icon', Grid2X2, '图标']] as const).map(([view, Icon, label]) => <button type="button" key={view} aria-label={label} aria-pressed={prefs.card_view === view} className={prefs.card_view === view ? 'active' : ''} title={label} onClick={() => void savePreferences({ ...prefs, card_view: view }).catch(() => undefined)}><Icon size={17} /><span className="view-label">{label}</span></button>)}</div>
-        <Button variant="ghost" size="icon" onClick={onPublic} title="公开页"><Globe2 size={19} /></Button>
-        <Button variant="ghost" size="icon" onClick={() => openSettings()} title="设置"><Settings size={19} /></Button>
-        <div className="header-account-wrap"><Dropdown><DropdownTrigger asChild><Button className="header-account" variant="secondary"><Menu size={16} /> {user.display_name || user.username}</Button></DropdownTrigger><DropdownContent align="end"><DropdownItem icon={<Settings size={14} />} onSelect={() => openSettings()}>个人设置</DropdownItem>{user.role === 'admin' && <><DropdownItem icon={<UserPlus size={14} />} onSelect={() => openSettings('users')}>用户管理</DropdownItem><DropdownItem icon={<Globe2 size={14} />} onSelect={() => openSettings('site')}>网站设置</DropdownItem><DropdownItem icon={<ArchiveRestore size={14} />} onSelect={() => openSettings('backup')}>备份恢复</DropdownItem></>}<DropdownSeparator /><DropdownItem icon={<ExternalLink size={14} />} onSelect={() => onPublic()}>公开页</DropdownItem><DropdownItem icon={<LogOut size={14} />} onSelect={async () => { await api.post('/api/auth/logout'); onLogout() }}>退出登录</DropdownItem></DropdownContent></Dropdown></div>
+        <ThemeToggle />
+        <Button variant="ghost" size="icon" onClick={onPublic} title="公开页" aria-label="公开页"><Globe2 size={19} /></Button>
+        <Button variant="ghost" size="icon" onClick={() => openSettings()} title="设置" aria-label="设置"><Settings size={19} /></Button>
+        <div className="header-account-wrap"><Dropdown><DropdownTrigger asChild><Button className="header-account" variant="secondary"><Menu size={16} /> {user.display_name || user.username}</Button></DropdownTrigger><DropdownContent align="end"><DropdownItem icon={<Settings size={14} />} onSelect={() => openSettings()}>个人设置</DropdownItem>{user.role === 'admin' && <><DropdownItem icon={<UserPlus size={14} />} onSelect={() => openSettings('users')}>用户管理</DropdownItem><DropdownItem icon={<Globe2 size={14} />} onSelect={() => openSettings('site')}>网站设置</DropdownItem><DropdownItem icon={<ArchiveRestore size={14} />} onSelect={() => openSettings('backup')}>备份恢复</DropdownItem></>}<DropdownSeparator /><DropdownItem icon={<ExternalLink size={14} />} onSelect={() => onPublic()}>公开页</DropdownItem><DropdownItem icon={<LogOut size={14} />} onSelect={async () => { try { await api.post('/api/auth/logout') } catch { /* 会话可能已过期，仍要清理本地状态 */ } onLogout() }}>退出登录</DropdownItem></DropdownContent></Dropdown></div>
       </div>
     </header>
-    <main className="workspace-main">
+    <main className="workspace-main"><div className="workspace-layout">
+      {groups.length > 1 && <aside className="group-sidebar" aria-label="分组侧栏"><div className="group-sidebar-title">分组</div>{groups.map(group => <Fragment key={group.id}><button type="button" className={activeGroup === group.id ? 'active' : ''} aria-current={activeGroup === group.id ? 'true' : undefined} onClick={() => jumpToGroup(group.id)}>{group.name === '未分组' ? <Inbox size={15} /> : <FolderTree size={15} />}<span>{group.name}</span><Badge>{filtering ? ownVisible.filter(link => link.group_id === group.id).length : group.link_count}</Badge></button>{group.children?.map(child => <button type="button" key={child.id} className={`sub ${activeGroup === child.id ? 'active' : ''}`} aria-current={activeGroup === child.id ? 'true' : undefined} onClick={() => jumpToGroup(child.id)}><span>{child.name}</span><Badge>{filtering ? ownVisible.filter(link => link.group_id === child.id).length : child.link_count}</Badge></button>)}</Fragment>)}</aside>}
+      <div className="workspace-content">
       <div className="workspace-intro"><div><h1><Compass size={27} />我的导航</h1><p>{links.length} 张卡片 · {groups.length} 个顶层分组 · 所有资源均可离线使用</p></div><div className="workspace-actions"><Button variant="secondary" onClick={() => { setEditingGroup(null); setFixedParent(undefined); setGroupDialog(true) }}><Plus size={16} /> 新建分组</Button><Button variant="secondary" onClick={() => setBatchDialog(true)}><SquareStack size={16} /> 批量添加</Button><Button variant="secondary" onClick={() => openSettings('data')}><Import size={16} /> 导入 / 导出</Button><Button onClick={() => openNewLink()}><SquarePlus size={18} /> 添加网址</Button></div></div>
-      {user.password_is_default && !prefs.dismiss_default_password && <div className="default-banner"><Bell size={18} /><span>当前使用默认密码，建议修改。</span><Button size="sm" variant="ghost" onClick={() => openSettings('account')}>去修改</Button><button className="icon-button" aria-label="关闭默认密码提示" onClick={() => void savePreferences({ ...prefs, dismiss_default_password: true })}><X size={16} /></button></div>}
+      {user.password_is_default && !prefs.dismiss_default_password && <div className="default-banner"><Bell size={18} /><span>当前仍在使用初始密码，建议立即修改。</span><Button size="sm" variant="ghost" onClick={() => openSettings('account')}>去修改</Button><button className="icon-button" aria-label="关闭默认密码提示" onClick={() => void savePreferences({ ...prefs, dismiss_default_password: true })}><X size={16} /></button></div>}
       <div className="filter-row"><div className="filter-pills">{([['all', '全部', Layers], ['public', '公开', Globe2], ['private', '私有', LockKeyhole], ['grouped', '分组可见', Folder], ['shared', '与我共享', Share2], ['invalid', '失效', ShieldAlert]] as const).map(([value, label, Icon]) => <button key={value} className={filter === value ? 'active' : ''} onClick={() => setFilter(value)}><Icon size={14} />{label}</button>)}</div><span className="filter-count">{ownVisible.length + sharedVisible.reduce((sum, item) => sum + item.links.length, 0)} 个结果</span></div>
-      {groups.length > 1 && <nav className="group-nav" aria-label="分组导航">{groups.map(group => <button key={group.id} className={activeGroup === group.id ? 'active' : ''} onClick={() => { setActiveGroup(group.id); document.getElementById(`group-${group.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }}>{group.name === '未分组' ? <Inbox size={14} /> : <FolderTree size={14} />}{group.name} <Badge>{group.link_count}</Badge></button>)}</nav>}
+      {groups.length > 1 && <nav className="group-nav" aria-label="分组导航">{groups.map(group => <button key={group.id} className={activeGroup === group.id ? 'active' : ''} onClick={() => jumpToGroup(group.id)}>{group.name === '未分组' ? <Inbox size={14} /> : <FolderTree size={14} />}{group.name} <Badge>{group.link_count}</Badge></button>)}</nav>}
       {selectionMode && <div className="selection-toolbar"><strong><CheckSquare size={16} />已选 {selected.size} 张卡片</strong><Select style={{ width: 150 }} value="" onValueChange={value => { if (value) void handleBatchUpdate({ group_id: Number(value) }) }} placeholder="移动到分组" options={flatGroups.map(group => ({ value: String(group.id), label: group.name }))} /><Select style={{ width: 140 }} value="" onValueChange={value => { if (value) void handleBatchUpdate({ visibility: value as Visibility }) }} placeholder="修改可见范围" options={[{ value: 'private', label: '私有' }, { value: 'grouped', label: '分组可见' }, { value: 'public', label: '公开' }]} /><Button variant="danger" size="sm" onClick={() => void handleBatchDelete()}><Trash2 size={15} /> 删除</Button><Button variant="ghost" size="sm" onClick={() => { setSelected(new Set()); setSelectionMode(false) }}>取消</Button></div>}
       {frequent.length > 0 && renderSmart('frequent', '常用', frequent, Flame)}{recent.length > 0 && renderSmart('recent', '最近添加', recent, Clock3)}
-      {filtering && ownVisible.length === 0 && sharedVisible.every(item => item.links.length === 0) ? <EmptyState title="没有符合条件的卡片" description="可以清除关键词和筛选条件后重新查看。" action={<Button variant="secondary" onClick={() => { setSearch(''); setFilter('all') }}>清除筛选</Button>} /> : <DndContext sensors={sensors} collisionDetection={closestCenter} onDragStart={event => { const link = event.active.data.current?.link; setActiveLink(link || null) }} onDragCancel={() => setActiveLink(null)} onDragEnd={event => void dragEnd(event)}><SortableContext items={groups.filter(group => group.name !== '未分组').map(group => `group-sort-${group.id}`)} strategy={verticalListSortingStrategy}>{flatGroups.some(group => group.parent_id !== 0) && <RootGroupDrop />}<div className="group-board">{visibleGroups.map(group => <GroupSection key={group.id} group={group} links={ownVisible} groups={flatGroups} view={prefs.card_view} isCollapsed={isCollapsed} filtering={filtering} selected={selected} selectionMode={selectionMode} onToggle={toggleGroup} onSelect={selectLink} onSelectMode={() => setSelectionMode(true)} actions={groupActions} />)}</div></SortableContext><DragOverlay dropAnimation={{ duration: 160, easing: 'cubic-bezier(.2,.8,.2,1)' }}>{activeLink && <LinkCard link={activeLink} view={prefs.card_view} groups={flatGroups} overlay onSelect={() => undefined} onEdit={() => undefined} onDelete={() => undefined} onPatch={() => undefined} />}</DragOverlay></DndContext>}
-      {sharedVisible.length > 0 && <section className="shared-section"><div className="shared-title"><h2><Users size={20} />与我共享的分组</h2><Badge><Users size={13} /> 只读</Badge></div><div className="group-board">{sharedVisible.map(item => <GroupSection key={item.group.id} group={{ ...item.group, shared: true, owner_name: item.owner.display_name || item.owner.username }} links={item.links} groups={flatGroups} view={prefs.card_view} isCollapsed={isCollapsed} filtering={filtering} selected={selected} selectionMode={false} shared onToggle={toggleGroup} onSelect={selectLink} onSelectMode={() => undefined} actions={groupActions} />)}</div></section>}
+      {filtering && ownVisible.length === 0 && sharedVisible.every(item => item.links.length === 0) ? <EmptyState title="没有符合条件的卡片" description="可以清除关键词和筛选条件后重新查看。" action={<Button variant="secondary" onClick={() => { setSearch(''); setFilter('all') }}>清除筛选</Button>} /> : <DndContext sensors={sensors} collisionDetection={closestCenter} onDragStart={event => { const link = event.active.data.current?.link; setActiveLink(link || null) }} onDragCancel={() => setActiveLink(null)} onDragEnd={event => void dragEnd(event)}><SortableContext items={groups.filter(group => group.name !== '未分组').map(group => `group-sort-${group.id}`)} strategy={verticalListSortingStrategy}>{flatGroups.some(group => group.parent_id !== 0) && <RootGroupDrop />}<div className="group-board">{visibleGroups.map(group => <GroupSection key={group.id} group={group} links={ownVisible} groups={flatGroups} query={search} view={prefs.card_view} isCollapsed={isCollapsed} filtering={filtering} selected={selected} selectionMode={selectionMode} onToggle={toggleGroup} onSelect={selectLink} onSelectMode={() => setSelectionMode(true)} actions={groupActions} />)}</div></SortableContext><DragOverlay dropAnimation={{ duration: 160, easing: 'cubic-bezier(.2,.8,.2,1)' }}>{activeLink && <LinkCard link={activeLink} view={prefs.card_view} groups={flatGroups} overlay onSelect={() => undefined} onEdit={() => undefined} onDelete={() => undefined} onPatch={() => undefined} />}</DragOverlay></DndContext>}
+      {sharedVisible.length > 0 && <section className="shared-section"><div className="shared-title"><h2><Users size={20} />与我共享的分组</h2><Badge><Users size={13} /> 只读</Badge></div><div className="group-board">{sharedVisible.map(item => <GroupSection key={item.group.id} group={{ ...item.group, shared: true, owner_name: item.owner.display_name }} links={item.links} groups={flatGroups} query={search} view={prefs.card_view} isCollapsed={isCollapsed} filtering={filtering} selected={selected} selectionMode={false} shared onToggle={toggleGroup} onSelect={selectLink} onSelectMode={() => undefined} actions={groupActions} />)}</div></section>}
       {prefs.hidden_shared_groups.length > 0 && <div className="setting-row"><span className="muted">已隐藏 {prefs.hidden_shared_groups.length} 个共享分组</span><Button variant="ghost" size="sm" onClick={() => void savePreferences({ ...prefs, hidden_shared_groups: [] })}>全部取消隐藏</Button></div>}
       {!filtering && links.length === 0 && <EmptyState icon={<SquarePlus size={30} />} title="从第一张卡片开始" description="添加常用网址，或把浏览器地址栏中的链接直接拖到页面。" action={<Button onClick={() => openNewLink()}><SquarePlus size={17} /> 添加网址</Button>} />}
-    </main>
+      </div>
+    </div></main>
     <LinkDialog open={linkDialog} onOpenChange={open => { setLinkDialog(open); if (!open && currentPath() === '/add') navigate('/', true) }} link={editingLink} groups={flatGroups} initialGroup={initialGroup} initialURL={initialURL} initialTitle={initialTitle} onSave={handleSaveLink} />
     <GroupDialog open={groupDialog} onOpenChange={setGroupDialog} group={editingGroup} groups={flatGroups} fixedParent={fixedParent} onSave={(name, parentID) => saveGroup(name, parentID, editingGroup, fixedParent)} />
     <BatchAddDialog open={batchDialog} onOpenChange={setBatchDialog} groups={flatGroups} onSave={async (groupID, urls) => { await api.post('/api/links/batch', { group_id: groupID, visibility: 'private', urls }); invalidateData(); toast(`已添加 ${urls.length} 张卡片，标题和图标将在后台获取`) }} />

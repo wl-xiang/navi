@@ -14,7 +14,15 @@ export function UIProvider({ children }: { children: ReactNode }) {
   const [radius, setRadiusState] = useState(() => { const saved = Number(localStorage.getItem('navi-radius')); return localStorage.getItem('navi-radius') === null ? 16 : normalizeRadius(saved) })
   const [toasts, setToasts] = useState<Toast[]>([])
   useEffect(() => {
-    const apply = () => { const dark = theme === 'dark' || (theme === 'system' && matchMedia('(prefers-color-scheme: dark)').matches); document.documentElement.classList.toggle('dark', dark); document.documentElement.style.colorScheme = dark ? 'dark' : 'light' }
+    const apply = () => {
+      const dark = theme === 'dark' || (theme === 'system' && matchMedia('(prefers-color-scheme: dark)').matches)
+      document.documentElement.classList.toggle('dark', dark)
+      document.documentElement.style.colorScheme = dark ? 'dark' : 'light'
+      // 移动端浏览器地址栏颜色跟随主题，避免深色页面顶着一条浅色状态栏。
+      let meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]')
+      if (!meta) { meta = document.createElement('meta'); meta.name = 'theme-color'; document.head.append(meta) }
+      meta.content = dark ? '#14131d' : '#f7f7fb'
+    }
     apply(); localStorage.setItem('navi-theme', theme)
     const media = matchMedia('(prefers-color-scheme: dark)'); media.addEventListener('change', apply); return () => media.removeEventListener('change', apply)
   }, [theme])

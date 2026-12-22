@@ -6,7 +6,8 @@ export async function request<T>(path: string, init: RequestInit = {}, emitUnaut
   if (!response.ok) {
     let code = 'request_failed', message = `请求失败（${response.status}）`
     try { const body = await response.json(); code = body.error?.code || code; message = body.error?.message || message } catch { /* non-json response */ }
-    if (response.status === 401 && emitUnauthorized) window.dispatchEvent(new CustomEvent('navi:unauthorized'))
+    // 登录接口返回的 401 是「密码错误」而不是会话失效，不能触发全局登出事件把页面跳回登录页刷新掉错误信息。
+    if (response.status === 401 && emitUnauthorized && path !== '/api/auth/login') window.dispatchEvent(new CustomEvent('navi:unauthorized'))
     throw new ApiError(response.status, code, message)
   }
   const type = response.headers.get('Content-Type') || ''

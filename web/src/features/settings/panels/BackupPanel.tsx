@@ -1,13 +1,13 @@
 import { useState, type FormEvent } from 'react'
 import { DatabaseBackup, Upload } from 'lucide-react'
 import { api } from '../../../lib/api'
-import { Button, Field, Input } from '../../../components/ui'
+import { Button, ConfirmDialog, Field, Input } from '../../../components/ui'
 import { useUI } from '../../theme/UIProvider'
 
 // BackupPanel 整站备份下载与恢复。
 export function BackupPanel({ onRestored }: { onRestored: () => void }) {
   const { toast } = useUI()
-  const [file, setFile] = useState<File | null>(null), [password, setPassword] = useState(''), [loading, setLoading] = useState(false)
+  const [file, setFile] = useState<File | null>(null), [password, setPassword] = useState(''), [loading, setLoading] = useState(false), [confirmOpen, setConfirmOpen] = useState(false)
   const backup = async () => {
     try {
       const blob = await api.post<Blob>('/api/backup')
@@ -23,13 +23,19 @@ export function BackupPanel({ onRestored }: { onRestored: () => void }) {
   }
   const restore = async (event: FormEvent) => {
     event.preventDefault()
-    if (!file || !confirm('恢复会替换当前全部数据，并保留恢复前副本。确定继续吗？')) return
+    if (!file) return
+    setConfirmOpen(true)
+  }
+  const confirmRestore = async () => {
+    if (!file) return
     setLoading(true)
     try {
       await api.upload('/api/restore', file, { password })
+      setConfirmOpen(false)
       toast('恢复完成，请重新登录')
       onRestored()
     } catch (error) {
+      setConfirmOpen(false)
       toast(error instanceof Error ? error.message : '恢复失败', 'error')
     } finally {
       setLoading(false)
@@ -45,5 +51,6 @@ export function BackupPanel({ onRestored }: { onRestored: () => void }) {
       <Field label="再次输入管理员密码"><Input type="password" value={password} onChange={event => setPassword(event.target.value)} required /></Field>
       <Button type="submit" variant="danger" loading={loading}><Upload size={16} />恢复并重新登录</Button>
     </form>
+    <ConfirmDialog open={confirmOpen} onOpenChange={setConfirmOpen} title="确认恢复整站数据" description="恢复会替换当前全部数据，并保留恢复前副本。确定继续吗？" confirmLabel="确认恢复" danger loading={loading} onConfirm={confirmRestore} />
   </div>
 }

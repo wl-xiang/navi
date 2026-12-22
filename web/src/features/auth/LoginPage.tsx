@@ -4,10 +4,12 @@ import { useQuery } from '@tanstack/react-query'
 import { api } from '../../lib/api'
 import type { PublicData, User } from '../../types'
 import { Button, Input, Field, Logo } from '../../components/ui'
+import { ThemeToggle } from '../theme/ThemeToggle'
 
 export function LoginPage({ onSuccess, onBack }: { onSuccess: (user: User) => void; onBack: () => void }) {
   const { data } = useQuery({ queryKey: ['public'], queryFn: () => api.get<PublicData>('/api/public/links'), staleTime: 60000 })
-  const [username, setUsername] = useState('admin'), [password, setPassword] = useState(''), [error, setError] = useState(''), [loading, setLoading] = useState(false)
+  // 不再预填默认管理员账号，避免把「admin/admin1234」这种弱默认组合固化在界面上。
+  const [username, setUsername] = useState(''), [password, setPassword] = useState(''), [error, setError] = useState(''), [loading, setLoading] = useState(false)
   const submit = async (event: FormEvent) => {
     event.preventDefault()
     setError('')
@@ -21,7 +23,7 @@ export function LoginPage({ onSuccess, onBack }: { onSuccess: (user: User) => vo
     }
   }
   return <main className="login-page"><div className="login-card">
-    <button className="back-link" onClick={onBack}><ArrowLeft size={16} /> 返回公开页</button>
+    <div className="login-top"><button className="back-link" onClick={onBack}><ArrowLeft size={16} /> 返回公开页</button><ThemeToggle /></div>
     <Logo title={data?.settings.site_title || 'Navi'} logo={data?.settings.site_logo} large />
     <p className="login-welcome">{data?.settings.welcome_text || '把常用的网站，放在一个地方。'}</p>
     <form onSubmit={submit} className="form-grid">

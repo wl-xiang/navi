@@ -2,32 +2,44 @@ import { useRef, useState, type CSSProperties, type MouseEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { useSortable } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
-import { Copy, ExternalLink, Eye, FolderInput, Globe2, GripVertical, Lock, MoreHorizontal, Network, Pencil, Save, SquareArrowOutUpRight, Trash2, TriangleAlert } from 'lucide-react'
+import { Copy, ExternalLink, Eye, FolderInput, Globe2, GripVertical, Lock, MoreHorizontal, Pencil, Save, SquareArrowOutUpRight, Trash2, TriangleAlert } from 'lucide-react'
 import type { CardView, Group, Link, Visibility } from '../../types'
 import { api } from '../../lib/api'
-import { formatDate, iconCharacter, letterColor } from '../../lib/links'
+import { formatDate, highlightSegments, iconCharacter, letterColor } from '../../lib/links'
 import { useUI } from '../theme/UIProvider'
 import { Badge } from '../../components/ui'
 import { Dropdown, DropdownContent, DropdownItem, DropdownRadioGroup, DropdownRadioItem, DropdownSeparator, DropdownSub, DropdownSubContent, DropdownSubTrigger, DropdownTrigger } from '../../components/dropdown'
 
-export function LinkIcon({ link }: { link: Link }) {
+// LinkIcon 只需要图标相关字段，登录态完整卡片与公开页精简卡片共用。
+type IconLink = Pick<Link, 'icon_source' | 'icon_key' | 'icon_url' | 'fetch_state' | 'title' | 'domain'>
+export function LinkIcon({ link }: { link: IconLink }) {
   const fromTitle = link.icon_source === 'title'
   const character = iconCharacter(link)
   return <span className="site-icon">{link.icon_url ? <img src={link.icon_url} alt="" loading="lazy" draggable={false} /> : <span className={`letter-icon ${link.fetch_state === 'pending' ? 'fetching' : ''}`} style={{ '--letter-hue': letterColor(fromTitle ? link.title : link.domain) } as CSSProperties}>{character}</span>}</span>
 }
 const visibilityName = { private: '私有', grouped: '分组可见', public: '公开' }
 
-type Props = { link: Link; view: CardView; groups: Group[]; shared?: boolean; selected?: boolean; selectionMode?: boolean; draggable?: boolean; isDragging?: boolean; overlay?: boolean; dragAttributes?: Record<string, unknown>; dragListeners?: Record<string, unknown>; dragRef?: (node: HTMLElement | null) => void; style?: CSSProperties; onSelect: () => void; onEdit: () => void; onDelete: () => void; onPatch: (patch: { group_id?: number; visibility?: Visibility }) => void; onSaveShared?: (groupID: number) => void }
-export function LinkCard({ link, view, groups, shared, selected, selectionMode, draggable, isDragging, overlay, dragAttributes, dragListeners, dragRef, style, onSelect, onEdit, onDelete, onPatch, onSaveShared }: Props) {
+type Props = { link: Link; view: CardView; groups: Group[]; query?: string; shared?: boolean; selected?: boolean; selectionMode?: boolean; draggable?: boolean; isDragging?: boolean; overlay?: boolean; dragAttributes?: Record<string, unknown>; dragListeners?: Record<string, unknown>; dragRef?: (node: HTMLElement | null) => void; style?: CSSProperties; onSelect: () => void; onEdit: () => void; onDelete: () => void; onPatch: (patch: { group_id?: number; visibility?: Visibility }) => void; onSaveShared?: (groupID: number) => void }
+export function LinkCard({ link, view, groups, query = '', shared, selected, selectionMode, draggable, isDragging, overlay, dragAttributes, dragListeners, dragRef, style, onSelect, onEdit, onDelete, onPatch, onSaveShared }: Props) {
   const { toast } = useUI()
   const [point, setPoint] = useState<{ x: number; y: number } | null>(null)
   const [contextOpen, setContextOpen] = useState(false)
   const pressTimer = useRef<number>(0)
-  const open = (url = link.url) => { window.open(url, '_blank', 'noopener,noreferrer'); void api.post(`/api/links/${link.id}/visit`).catch(() => undefined) }
+  const recordVisit = () => { if (!overlay) void api.post(`/api/links/${link.id}/visit`).catch(() => undefined) }
+  const open = (url = link.url) => { window.open(url, '_blank', 'noopener,noreferrer'); recordVisit() }
   const copy = async () => { try { await navigator.clipboard.writeText(link.url); toast('已复制完整网址') } catch { toast('复制失败，请手动复制', 'error') } }
-  const click = (event: MouseEvent) => { if (selectionMode || event.ctrlKey || event.metaKey) { event.preventDefault(); onSelect() } else open() }
+  // 主交互是原生链接：中键、Ctrl/Cmd 点击交给浏览器新开标签页，不再被劫持成多选；只有批量选择模式才拦截点击。
+  const mainClick = (event: MouseEvent<HTMLAnchorElement>) => {
+    if (selectionMode) { event.preventDefault(); onSelect(); return }
+    if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
+    recordVisit()
+  }
+  const mainAuxClick = (event: MouseEvent<HTMLAnchorElement>) => { if (event.button === 1 && !selectionMode) recordVisit() }
   const context = (event: MouseEvent) => { event.preventDefault(); setPoint({ x: event.clientX, y: event.clientY }); setContextOpen(true) }
   const longPress = () => { setPoint({ x: 12, y: 120 }); setContextOpen(true) }
+  const defaultPort = link.url.startsWith('https://') ? '443' : link.url.startsWith('http://') ? '80' : ''
+  const hostLabel = link.port && link.port !== defaultPort ? `${link.host}:${link.port}` : link.host
+  const titleSegments = highlightSegments(link.title, query)
   const dragButton = draggable && <button type="button" className={`icon-button drag-handle ${view === 'icon' ? 'icon-drag-handle' : ''}`} aria-label={`拖动 ${link.title}`} {...dragAttributes} {...dragListeners}><GripVertical size={16} /></button>
   const menuItems = <>
     <DropdownItem icon={<SquareArrowOutUpRight size={14} />} onSelect={() => open()}>打开</DropdownItem>
@@ -45,11 +57,11 @@ export function LinkCard({ link, view, groups, shared, selected, selectionMode, 
   return <article ref={dragRef} style={style} className={`link-card ${view} ${selected ? 'selected' : ''} ${draggable ? 'draggable' : ''} ${isDragging ? 'dragging' : ''} ${overlay ? 'drag-overlay-card' : ''}`} data-link-id={link.id} onContextMenu={context} onTouchStart={event => { if ((event.target as HTMLElement).closest('.drag-handle')) return; pressTimer.current = window.setTimeout(longPress, 600) }} onTouchEnd={() => clearTimeout(pressTimer.current)} onTouchMove={() => clearTimeout(pressTimer.current)}>
     {selectionMode && <input className="selection-check" type="checkbox" checked={selected} onChange={onSelect} aria-label={`选择 ${link.title}`} onClick={event => event.stopPropagation()} />}
     {view === 'icon' && dragButton}
-    <button type="button" className="card-main" onClick={click} title={view === 'icon' ? `${link.url}${link.remark ? `\n${link.remark}` : ''}` : undefined}>
-      <span className="link-heading"><LinkIcon link={link} /><span className="link-title"><strong>{link.title}</strong><span><Badge>{link.visibility === 'private' ? <Lock size={11} /> : link.visibility === 'public' ? <Globe2 size={11} /> : <Eye size={11} />}{visibilityName[link.visibility]}</Badge>{link.check_state !== 'unknown' && link.check_state !== 'ok' && <span title={`${link.check_state === 'not_found' ? '页面不存在' : '无法访问'} · ${formatDate(link.checked_at)}`}><Badge tone="warning"><TriangleAlert size={11} />{link.check_state === 'not_found' ? '页面不存在' : '无法访问'}</Badge></span>}</span></span><ExternalLink size={16} /></span>
+    <a className="card-main" href={overlay ? undefined : link.url} target="_blank" rel="noopener noreferrer" onClick={mainClick} onAuxClick={mainAuxClick} title={view === 'icon' ? `${link.url}${link.remark ? `\n${link.remark}` : ''}` : undefined} role={selectionMode ? 'checkbox' : undefined} aria-checked={selectionMode ? !!selected : undefined}>
+      <span className="link-heading"><LinkIcon link={link} /><span className="link-title"><strong>{titleSegments.map((segment, index) => segment.hit ? <mark className="hit" key={index}>{segment.text}</mark> : <span key={index}>{segment.text}</span>)}</strong><span><Badge>{link.visibility === 'private' ? <Lock size={11} /> : link.visibility === 'public' ? <Globe2 size={11} /> : <Eye size={11} />}{visibilityName[link.visibility]}</Badge>{link.check_state !== 'unknown' && link.check_state !== 'ok' && <span title={`${link.check_state === 'not_found' ? '页面不存在' : '无法访问'} · ${formatDate(link.checked_at)}`}><Badge tone="warning"><TriangleAlert size={11} />{link.check_state === 'not_found' ? '页面不存在' : '无法访问'}</Badge></span>}</span></span><ExternalLink size={16} /></span>
       {view !== 'icon' && <span className="full-url">{link.url}</span>}
-      {view === 'detail' && <><span className="source-tags"><Badge><Globe2 size={11} />顶级网址 {link.origin}</Badge><Badge><Network size={11} />域名 {link.domain}</Badge><Badge><Network size={11} />端口 {link.port}</Badge></span>{link.remark && <span className="remark">{link.remark}</span>}</>}
-    </button>
+      {view === 'detail' && <><span className="source-tags"><Badge><Globe2 size={11} />{hostLabel}</Badge></span>{link.remark && <span className="remark">{link.remark}</span>}</>}
+    </a>
     {view !== 'icon' && <div className="card-actions">{dragButton}{shared ? <Dropdown><DropdownTrigger asChild><button type="button" className="icon-button" aria-label="收藏到我的导航"><Save size={16} /></button></DropdownTrigger><DropdownContent align="end">{menuItems}</DropdownContent></Dropdown> : <button type="button" className="icon-button" aria-label="编辑" onClick={onEdit}><Pencil size={16} /></button>}<button type="button" className="icon-button" aria-label="复制网址" onClick={() => void copy()}><Copy size={16} /></button>{!shared && <button type="button" className="icon-button" aria-label="删除" onClick={onDelete}><Trash2 size={16} /></button>}<span className="spacer" />{link.click_count > 0 && <small>{link.click_count} 次打开</small>}<Dropdown><DropdownTrigger asChild><button type="button" className="icon-button" aria-label={`更多操作：${link.title}`}><MoreHorizontal size={16} /></button></DropdownTrigger><DropdownContent align="end">{menuItems}</DropdownContent></Dropdown></div>}
     <Dropdown open={contextOpen} onOpenChange={next => { setContextOpen(next); if (!next) setPoint(null) }}>
       {point && createPortal(<DropdownTrigger asChild><button type="button" className="dropdown-anchor" style={{ left: point.x, top: point.y }} tabIndex={-1} aria-hidden="true" /></DropdownTrigger>, document.body)}

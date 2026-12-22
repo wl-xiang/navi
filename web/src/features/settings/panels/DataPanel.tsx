@@ -4,7 +4,7 @@ import { useQuery } from '@tanstack/react-query'
 import { api } from '../../../lib/api'
 import { downloadUrl, formatDate } from '../../../lib/links'
 import type { TrashItem } from '../../../types'
-import { Badge, Button, Spinner } from '../../../components/ui'
+import { Badge, Button, ConfirmDialog, Spinner } from '../../../components/ui'
 import { useUI } from '../../theme/UIProvider'
 
 // DataPanel 失效检测、导入导出、书签代码与回收站。
@@ -71,6 +71,8 @@ export function DataPanel({ onDataChanged }: { onDataChanged: () => void }) {
 function TrashPanel({ onDataChanged }: { onDataChanged: () => void }) {
   const { data, isLoading, refetch } = useQuery({ queryKey: ['trash'], queryFn: () => api.get<TrashItem[]>('/api/trash') })
   const { toast } = useUI()
+  const [purgeTarget, setPurgeTarget] = useState<TrashItem | null>(null)
+  const [purging, setPurging] = useState(false)
   const restore = async (item: TrashItem) => {
     await api.post('/api/trash/restore', { ids: [item.id], kind: item.kind })
     toast('已恢复')
@@ -78,14 +80,22 @@ function TrashPanel({ onDataChanged }: { onDataChanged: () => void }) {
     onDataChanged()
   }
   const purge = async (item: TrashItem) => {
-    if (!confirm(`确定彻底删除"${item.name}"吗？此操作不可恢复。`)) return
-    await api.delete('/api/trash', { ids: [item.id], kind: item.kind })
-    toast('已彻底删除')
-    await refetch()
-    onDataChanged()
+    setPurging(true)
+    try {
+      await api.delete('/api/trash', { ids: [item.id], kind: item.kind })
+      toast('已彻底删除')
+      setPurgeTarget(null)
+      await refetch()
+      onDataChanged()
+    } catch (error) {
+      toast(error instanceof Error ? error.message : '彻底删除失败', 'error')
+    } finally {
+      setPurging(false)
+    }
   }
   return <section>
     <div className="setting-row"><div><h3 className="icon-heading"><ArchiveRestore size={19} />回收站</h3><p>删除的内容保留 30 天；原分组不存在时，卡片恢复到“未分组”。</p></div><ArchiveRestore /></div>
-    {isLoading ? <Spinner /> : <div className="trash-list">{data?.length === 0 && <p className="muted">回收站为空。</p>}{data?.map(item => <div className="trash-row" key={`${item.kind}-${item.id}`}><div><h4>{item.kind === 'group' ? <Database size={14} /> : <Globe2 size={14} />}{item.name} <Badge>{item.kind === 'group' ? '分组' : '卡片'}</Badge></h4><p>{item.group_name || '—'} · 删除于 {formatDate(item.deleted_at)} · 剩余 {item.days_left} 天</p></div><Button size="sm" variant="secondary" onClick={() => void restore(item)}><ArchiveRestore size={14} />恢复</Button><Button size="sm" variant="ghost" aria-label={`彻底删除 ${item.name}`} onClick={() => void purge(item)}><Trash2 size={15} /></Button></div>)}</div>}
+    {isLoading ? <Spinner /> : <div className="trash-list">{data?.length === 0 && <p className="muted">回收站为空。</p>}{data?.map(item => <div className="trash-row" key={`${item.kind}-${item.id}`}><div><h4>{item.kind === 'group' ? <Database size={14} /> : <Globe2 size={14} />}{item.name} <Badge>{item.kind === 'group' ? '分组' : '卡片'}</Badge></h4><p>{item.group_name || '—'} · 删除于 {formatDate(item.deleted_at)} · 剩余 {item.days_left} 天</p></div><Button size="sm" variant="secondary" onClick={() => void restore(item)}><ArchiveRestore size={14} />恢复</Button><Button size="sm" variant="ghost" aria-label={`彻底删除 ${item.name}`} onClick={() => setPurgeTarget(item)}><Trash2 size={15} /></Button></div>)}</div>}
+    <ConfirmDialog open={!!purgeTarget} onOpenChange={open => { if (!open) setPurgeTarget(null) }} title={`彻底删除"${purgeTarget?.name || ''}"`} description="彻底删除后无法恢复。" confirmLabel="彻底删除" danger loading={purging} onConfirm={() => { if (purgeTarget) void purge(purgeTarget) }} />
   </section>
 }

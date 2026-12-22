@@ -19,7 +19,10 @@ function SiteMetadata() {
     document.title = `${displayName} - ${description}`
     let icon = document.querySelector<HTMLLinkElement>('link[rel~="icon"]')
     if (!icon) { icon = document.createElement('link'); icon.rel = 'icon'; document.head.append(icon) }
-    icon.type = 'image/svg+xml'; icon.href = data?.site_favicon ? `/files/${data.site_favicon}` : '/favicon.svg'
+    // MIME 跟随实际上传文件扩展名，不再对所有 favicon 一律写 image/svg+xml。
+    const iconExt = (data?.site_favicon || '').split('.').pop()?.toLowerCase() || ''
+    icon.type = ({ svg: 'image/svg+xml', png: 'image/png', ico: 'image/x-icon', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif' } as Record<string, string>)[iconExt] || 'image/svg+xml'
+    icon.href = data?.site_favicon ? `/files/${data.site_favicon}` : '/favicon.svg'
     let meta = document.querySelector<HTMLMetaElement>('meta[name="description"]')
     if (!meta) { meta = document.createElement('meta'); meta.name = 'description'; document.head.append(meta) }
     meta.content = description
@@ -34,6 +37,7 @@ export function App() {
   const { data: user, isLoading } = useQuery({ queryKey: ['me'], queryFn: api.me, retry: false, staleTime: 30000 })
   const [path, setPath] = useState(currentPath())
   useEffect(() => subscribePath(setPath), [])
+  useEffect(() => { if (user && path === '/login') navigate('/', true) }, [user, path])
 
   // 身份失效（会话过期或被禁用）时清空全部业务缓存，避免换账号后看到上一账号的数据。
   useEffect(() => {
@@ -47,7 +51,8 @@ export function App() {
   }, [queryClient])
 
   const screen = useMemo<Screen>(() => {
-    if (path === '/login') return 'login'
+    // 已登录用户访问 /login 直接回到工作区，不再展示无意义的登录表单。
+    if (path === '/login') return user ? 'home' : 'login'
     if (path === '/public') return 'public'
     if (path === '/add') return user ? 'home' : 'login'
     return user ? 'home' : 'public'

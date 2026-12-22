@@ -11,7 +11,11 @@ export interface SharedGroup { group: Group; owner: UserSummary; links: Link[] }
 export interface SiteSettings { site_title: string; site_logo: string; site_favicon: string; site_description: string; welcome_text: string }
 // PublicPreferences 只包含公开页允许读取的外观字段。
 export interface PublicPreferences { accent: Accent; radius: number; background: string }
-export interface PublicGroup { group: Group; owner: UserSummary; links: Link[] }
+// 公开接口只下发最小字段，不含归属用户、访问统计与排序键等内部信息。
+export interface PublicLink { id: number; group_id: number; title: string; url: string; alt_url: string; origin: string; host: string; port: string; domain: string; remark: string; icon_source: string; icon_key: string; icon_url: string; fetch_state: string; created_at: string }
+export interface PublicGroupInfo { id: number; name: string; parent_id: number }
+export interface PublicOwner { id: number; display_name: string }
+export interface PublicGroup { group: PublicGroupInfo; owner: PublicOwner; links: PublicLink[] }
 export interface PublicData { groups: PublicGroup[]; settings: SiteSettings; preferences: PublicPreferences }
 export interface IconItem { id: string; name: string; keywords: string[]; category: string }
 export interface TrashItem { id: number; kind: 'group' | 'link'; name: string; group_name?: string; deleted_at: string; days_left: number }
