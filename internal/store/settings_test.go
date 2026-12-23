@@ -45,8 +45,14 @@ func TestSiteSettingsAndRadiusPreference(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if admin.Preferences["radius"] != 16 {
+	if admin.Preferences["radius"] != 20 {
 		t.Fatalf("默认圆角=%v", admin.Preferences["radius"])
+	}
+	if admin.Preferences["confirm_delete"] != true {
+		t.Fatalf("默认应开启删除确认弹窗：%v", admin.Preferences["confirm_delete"])
+	}
+	if _, exists := admin.Preferences["show_recent"]; exists {
+		t.Fatalf("已下线的最近添加偏好不应再写入默认值：%v", admin.Preferences)
 	}
 	admin.Preferences["radius"] = 22
 	if _, err = s.UpdatePreferences(ctx, admin.ID, admin.Preferences); err != nil {
@@ -81,6 +87,8 @@ func TestUpdatePreferencesRejectsInvalidValues(t *testing.T) {
 		{"collapsed_groups": nil},
 		{"show_frequent": "yes"},
 		{"card_view": "grid"},
+		{"card_view": "icon"},
+		{"confirm_delete": "yes"},
 		{"accent": "black"},
 		{"radius": 999},
 		{"unknown_option": true},
@@ -98,12 +106,19 @@ func TestUpdatePreferencesRejectsInvalidValues(t *testing.T) {
 	if normalized["radius"] != 20 || normalized["card_view"] != "detail" {
 		t.Fatalf("部分提交未合并默认值：%v", normalized)
 	}
-	// 四种呈现方式（含新增的列表）都必须被接受。
-	for _, view := range []string{"detail", "compact", "icon", "list"} {
+	// 三种呈现方式（详情、简洁、列表）都必须被接受；已下线的图标视图应被拒绝。
+	for _, view := range []string{"detail", "compact", "list"} {
 		updated, updateErr := s.UpdatePreferences(ctx, admin.ID, map[string]any{"card_view": view})
 		if updateErr != nil || updated["card_view"] != view {
 			t.Fatalf("合法卡片显示方式 %s 被拒绝：%v %v", view, updated, updateErr)
 		}
+	}
+	if updated, updateErr := s.UpdatePreferences(ctx, admin.ID, map[string]any{"confirm_delete": false}); updateErr != nil || updated["confirm_delete"] != false {
+		t.Fatalf("删除确认弹窗开关保存失败：%v %v", updated, updateErr)
+	}
+	// 历史用户库里可能残留 icon 视图，读取时应回退到默认视图而不是报错。
+	if parsed := ParsePreferences(`{"card_view":"icon","confirm_delete":false}`); parsed["card_view"] != "detail" || parsed["confirm_delete"] != false {
+		t.Fatalf("历史偏好解析错误：%v", parsed)
 	}
 	if _, err = s.UpdatePreferences(ctx, admin.ID, map[string]any{"card_view": "detail"}); err != nil {
 		t.Fatal(err)

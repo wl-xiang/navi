@@ -337,6 +337,8 @@ func (s *Server) visit(w http.ResponseWriter, r *http.Request) {
 	}
 	jsonResponse(w, 200, map[string]bool{"ok": true})
 }
+
+// saveShared 单张共享卡片添加到自己的分组；saveSharedBatch 批量版本，供多选共享卡片使用。
 func (s *Server) saveShared(w http.ResponseWriter, r *http.Request) {
 	u, ok := s.currentUser(w, r)
 	if !ok {
@@ -361,6 +363,83 @@ func (s *Server) saveShared(w http.ResponseWriter, r *http.Request) {
 	link = s.afterWrite(r.Context(), u.ID, link)
 	jsonResponse(w, 201, link)
 }
+func (s *Server) saveSharedBatch(w http.ResponseWriter, r *http.Request) {
+	u, ok := s.currentUser(w, r)
+	if !ok {
+		return
+	}
+	var input struct {
+		IDs     []int64 `json:"ids"`
+		GroupID int64   `json:"group_id"`
+	}
+	if !decodeJSON(w, r, &input) {
+		return
+	}
+	saved, err := s.store.SaveSharedLinks(r.Context(), u.ID, input.IDs, input.GroupID)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	for i, link := range saved {
+		saved[i] = s.afterWrite(r.Context(), u.ID, link)
+	}
+	jsonResponse(w, 201, map[string]any{"saved": len(saved), "links": saved})
+}
+func (s *Server) favoriteLink(w http.ResponseWriter, r *http.Request) {
+	u, ok := s.currentUser(w, r)
+	if !ok {
+		return
+	}
+	id, err := pathID(r)
+	if err != nil {
+		writeError(w, store.ErrNotFound)
+		return
+	}
+	var input struct {
+		Favorite *bool `json:"favorite"`
+	}
+	if !decodeJSON(w, r, &input) {
+		return
+	}
+	if input.Favorite == nil {
+		errorResponse(w, http.StatusBadRequest, "invalid", "请指定收藏状态")
+		return
+	}
+	if err = s.store.SetFavorite(r.Context(), u.ID, id, *input.Favorite); err != nil {
+		writeError(w, err)
+		return
+	}
+	jsonResponse(w, 200, map[string]any{"favorite": *input.Favorite})
+}
+
+// probeLinks 同步测试选定卡片（自有或共享可见）的连接，返回最新状态与延迟毫秒数。
+func (s *Server) probeLinks(w http.ResponseWriter, r *http.Request) {
+	u, ok := s.currentUser(w, r)
+	if !ok {
+		return
+	}
+	var input struct {
+		IDs []int64 `json:"ids"`
+	}
+	if !decodeJSON(w, r, &input) {
+		return
+	}
+	if len(input.IDs) == 0 {
+		errorResponse(w, http.StatusBadRequest, "invalid", "请选择要测试的卡片")
+		return
+	}
+	if len(input.IDs) > 200 {
+		errorResponse(w, http.StatusBadRequest, "invalid", "一次最多测试 200 张卡片")
+		return
+	}
+	links, err := store.ProbeLinks(r.Context(), s.store, u.ID, input.IDs)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	jsonResponse(w, 200, map[string]any{"links": links})
+}
+
 func (s *Server) checkLinks(w http.ResponseWriter, r *http.Request) {
 	u, ok := s.currentUser(w, r)
 	if !ok {

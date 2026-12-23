@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react'
 import type { Accent } from '../../types'
-import { normalizeRadius } from '../../lib/radius'
+import { nestedRadius, normalizeRadius } from '../../lib/radius'
 
 type Theme = 'system' | 'light' | 'dark'
 type Toast = { id: number; message: string; kind: 'success' | 'error'; action?: { label: string; run: () => void } }
@@ -11,7 +11,7 @@ export function useUI() { const value = useContext(UIContext); if (!value) throw
 export function UIProvider({ children }: { children: ReactNode }) {
   const [theme, setThemeState] = useState<Theme>(() => (localStorage.getItem('navi-theme') as Theme) || 'system')
   const [accent, setAccent] = useState<Accent>('blue')
-  const [radius, setRadiusState] = useState(() => { const saved = Number(localStorage.getItem('navi-radius')); return localStorage.getItem('navi-radius') === null ? 16 : normalizeRadius(saved) })
+  const [radius, setRadiusState] = useState(() => { const saved = Number(localStorage.getItem('navi-radius')); return localStorage.getItem('navi-radius') === null ? 20 : normalizeRadius(saved) })
   const [toasts, setToasts] = useState<Toast[]>([])
   useEffect(() => {
     const apply = () => {
@@ -28,7 +28,20 @@ export function UIProvider({ children }: { children: ReactNode }) {
   }, [theme])
   useEffect(() => { document.documentElement.dataset.accent = accent }, [accent])
   const setRadius = useCallback((value: number) => setRadiusState(normalizeRadius(value)), [])
-  useEffect(() => { document.documentElement.style.setProperty('--radius', `${radius}px`); localStorage.setItem('navi-radius', String(radius)) }, [radius])
+  // 全局嵌套圆角统一按设计公式计算：外圆角 R、描边+内间距 d、子组件独立圆角 B，随 --radius 一起更新。
+  useEffect(() => {
+    const root = document.documentElement
+    const sm = radius * 0.625
+    const xs = radius * 0.45
+    root.style.setProperty('--radius', `${radius}px`)
+    root.style.setProperty('--radius-menu-item', `${nestedRadius(sm, sm, 7)}px`) // 菜单描边 1 + 内边距 6
+    root.style.setProperty('--radius-input-file', `${nestedRadius(sm, xs, 6)}px`) // 输入框描边 1 + 内边距 5
+    root.style.setProperty('--radius-banner-control', `${nestedRadius(radius, sm, 17)}px`) // 提示条描边 1 + 左右内边距 16
+    root.style.setProperty('--radius-toolbar-control', `${nestedRadius(radius, sm, 13)}px`) // 批量工具栏描边 1 + 左右内边距 12
+    root.style.setProperty('--radius-card-icon-base', `${nestedRadius(radius, xs, 14, 40)}px`) // 独立卡片：描边 1 + 内边距 13
+    root.style.setProperty('--radius-card-action-base', `${nestedRadius(radius, sm, 7)}px`) // 卡片底部操作：描边 1 + 内边距 6
+    localStorage.setItem('navi-radius', String(radius))
+  }, [radius])
   const toast = (message: string, kind: 'success' | 'error' = 'success', action?: Toast['action']) => { const id = Date.now() + Math.random(); setToasts(items => [...items, { id, message, kind, action }]); window.setTimeout(() => setToasts(items => items.filter(item => item.id !== id)), action ? 5000 : 3500) }
   return <UIContext.Provider value={{ theme, setTheme: setThemeState, accent, setAccent, radius, setRadius, toast }}>
     {children}

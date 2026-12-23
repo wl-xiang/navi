@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Check, Clock3, Flame, Image, Moon, Palette, SlidersHorizontal } from 'lucide-react'
+import { Check, Flame, Image, Moon, Palette, SlidersHorizontal, Trash2 } from 'lucide-react'
 import { api } from '../../../lib/api'
 import { normalizePreferences } from '../../../lib/preferences'
 import type { Preferences, User } from '../../../types'
@@ -60,8 +60,8 @@ export function AppearancePanel({ user, onPreferences }: { user: User; onPrefere
       <input id="pref-frequent" type="checkbox" checked={prefs.show_frequent} onChange={event => void onPreferences({ ...prefs, show_frequent: event.target.checked })} />
     </div>
     <div className="setting-row">
-      <div><label htmlFor="pref-recent"><h4><Clock3 size={17} />最近添加板块</h4></label><p>显示最近添加的 8 张卡片，标题处可直接折叠。</p></div>
-      <input id="pref-recent" type="checkbox" checked={prefs.show_recent} onChange={event => void onPreferences({ ...prefs, show_recent: event.target.checked })} />
+      <div><label htmlFor="pref-confirm-delete"><h4><Trash2 size={17} />删除时弹出确认弹窗</h4></label><p>开启后，每次点击删除按钮都会先弹出确认弹窗；关闭后直接移入回收站。</p></div>
+      <input id="pref-confirm-delete" type="checkbox" checked={prefs.confirm_delete} onChange={event => void onPreferences({ ...prefs, confirm_delete: event.target.checked })} />
     </div>
   </div>
 }

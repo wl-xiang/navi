@@ -1,5 +1,5 @@
 export function normalizeRadius(value: number) {
-  return Number.isFinite(value) ? Math.max(8, Math.min(24, Math.round(value))) : 16
+  return Number.isFinite(value) ? Math.max(8, Math.min(24, Math.round(value))) : 20
 }
 
 export function nestedRadius(R: number, B: number, d: number, shortSide = Number.POSITIVE_INFINITY) {

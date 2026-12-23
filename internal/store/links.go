@@ -9,8 +9,8 @@ import (
 	"strings"
 )
 
-const linkColumns = "id,user_id,group_id,title,url,alt_url,origin,host,domain,remark,visibility,icon_source,icon_key,fetch_state,click_count,last_opened_at,check_state,checked_at,deleted_at,sort_key,created_at,updated_at,fetch_token"
-const linkColumnsL = "l.id,l.user_id,l.group_id,l.title,l.url,l.alt_url,l.origin,l.host,l.domain,l.remark,l.visibility,l.icon_source,l.icon_key,l.fetch_state,l.click_count,l.last_opened_at,l.check_state,l.checked_at,l.deleted_at,l.sort_key,l.created_at,l.updated_at,l.fetch_token"
+const linkColumns = "id,user_id,group_id,title,url,alt_url,origin,host,domain,remark,visibility,icon_source,icon_key,fetch_state,click_count,last_opened_at,check_state,checked_at,latency_ms,deleted_at,sort_key,created_at,updated_at,fetch_token"
+const linkColumnsL = "l.id,l.user_id,l.group_id,l.title,l.url,l.alt_url,l.origin,l.host,l.domain,l.remark,l.visibility,l.icon_source,l.icon_key,l.fetch_state,l.click_count,l.last_opened_at,l.check_state,l.checked_at,l.latency_ms,l.deleted_at,l.sort_key,l.created_at,l.updated_at,l.fetch_token"
 
 // sharedRootExpr 把卡片所属分组映射到顶层分组：共享成员只登记在顶层分组上，
 // 子分组的卡片沿用顶层分组的成员可见范围。
@@ -24,7 +24,7 @@ type executor interface {
 
 func scanLink(row interface{ Scan(...any) error }) (Link, error) {
 	var l Link
-	err := row.Scan(&l.ID, &l.UserID, &l.GroupID, &l.Title, &l.URL, &l.AltURL, &l.Origin, &l.Host, &l.Domain, &l.Remark, &l.Visibility, &l.IconSource, &l.IconKey, &l.FetchState, &l.ClickCount, &l.LastOpenedAt, &l.CheckState, &l.CheckedAt, &l.DeletedAt, &l.SortKey, &l.CreatedAt, &l.UpdatedAt, &l.FetchToken)
+	err := row.Scan(&l.ID, &l.UserID, &l.GroupID, &l.Title, &l.URL, &l.AltURL, &l.Origin, &l.Host, &l.Domain, &l.Remark, &l.Visibility, &l.IconSource, &l.IconKey, &l.FetchState, &l.ClickCount, &l.LastOpenedAt, &l.CheckState, &l.CheckedAt, &l.LatencyMs, &l.DeletedAt, &l.SortKey, &l.CreatedAt, &l.UpdatedAt, &l.FetchToken)
 	l.Port = effectivePort(l.URL)
 	l.IconURL = iconURL(l)
 	return l, err
@@ -61,6 +61,33 @@ func scanLinks(rows *sql.Rows) ([]Link, error) {
 	}
 	return result, rows.Err()
 }
+
+// favoriteSet 返回用户收藏的卡片 ID 集合：自己的卡片与成员可见的共享卡片共用同一张收藏表。
+func favoriteSet(ctx context.Context, q interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}, userID int64) (map[int64]bool, error) {
+	rows, err := q.QueryContext(ctx, "SELECT link_id FROM link_favorites WHERE user_id=?", userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := map[int64]bool{}
+	for rows.Next() {
+		var id int64
+		if err = rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		result[id] = true
+	}
+	return result, rows.Err()
+}
+
+func applyFavorites(links []Link, favorites map[int64]bool) {
+	for i := range links {
+		links[i].Favorite = favorites[links[i].ID]
+	}
+}
+
 func (s *Store) Links(ctx context.Context, userID int64) ([]Link, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -68,7 +95,16 @@ func (s *Store) Links(ctx context.Context, userID int64) ([]Link, error) {
 	if err != nil {
 		return nil, err
 	}
-	return scanLinks(rows)
+	links, err := scanLinks(rows)
+	if err != nil {
+		return nil, err
+	}
+	favorites, err := favoriteSet(ctx, s.db, userID)
+	if err != nil {
+		return nil, err
+	}
+	applyFavorites(links, favorites)
+	return links, nil
 }
 func (s *Store) Link(ctx context.Context, userID, id int64) (Link, error) {
 	s.mu.RLock()
@@ -301,7 +337,36 @@ func (s *Store) UpdateLink(ctx context.Context, userID, id int64, p LinkPatch) (
 	if err != nil {
 		return Link{}, err
 	}
-	return s.ownedLink(ctx, userID, id)
+	updated, err := s.ownedLink(ctx, userID, id)
+	if err != nil {
+		return Link{}, err
+	}
+	var favorite int
+	if err = s.db.QueryRowContext(ctx, "SELECT count(*) FROM link_favorites WHERE user_id=? AND link_id=?", userID, id).Scan(&favorite); err != nil {
+		return Link{}, err
+	}
+	updated.Favorite = favorite > 0
+	return updated, nil
+}
+
+// SetFavorite 收藏或取消收藏卡片：自己的卡片与成员可见的共享卡片都可以收藏，收藏只对当前用户生效。
+func (s *Store) SetFavorite(ctx context.Context, userID, linkID int64, favorite bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var count int
+	err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM links l LEFT JOIN groups g ON g.id=l.group_id LEFT JOIN group_members gm ON gm.group_id=("+sharedRootExpr+") AND gm.user_id=? WHERE l.id=? AND l.deleted_at='' AND g.deleted_at='' AND (l.user_id=? OR (gm.user_id=? AND l.visibility IN('grouped','public')))", userID, linkID, userID, userID).Scan(&count)
+	if err != nil {
+		return err
+	}
+	if count == 0 {
+		return ErrNotFound
+	}
+	if favorite {
+		_, err = s.db.ExecContext(ctx, "INSERT OR IGNORE INTO link_favorites(user_id,link_id,created_at) VALUES(?,?,?)", userID, linkID, Now())
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, "DELETE FROM link_favorites WHERE user_id=? AND link_id=?", userID, linkID)
+	return err
 }
 func (s *Store) DeleteLink(ctx context.Context, userID, id int64) error {
 	s.mu.Lock()
@@ -572,10 +637,76 @@ func (s *Store) sharedLinks(ctx context.Context, memberID, rootGroupID int64) ([
 		return nil, err
 	}
 	links, err := scanLinks(rows)
+	if err != nil {
+		return nil, err
+	}
+	favorites, err := favoriteSet(ctx, s.db, memberID)
+	if err != nil {
+		return nil, err
+	}
+	applyFavorites(links, favorites)
 	for i := range links {
 		links[i].Shared = true
 	}
-	return links, err
+	return links, nil
+}
+
+// SaveSharedLinks 把多张共享卡片批量添加到自己的分组（未分组同样可以），复制出的卡片归自己所有且为私有。
+func (s *Store) SaveSharedLinks(ctx context.Context, userID int64, linkIDs []int64, targetGroup int64) ([]Link, error) {
+	if len(linkIDs) == 0 {
+		return nil, fmt.Errorf("请选择卡片")
+	}
+	seen := map[int64]bool{}
+	ids := make([]int64, 0, len(linkIDs))
+	for _, id := range linkIDs {
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		ids = append(ids, id)
+	}
+	if len(ids) > 200 {
+		return nil, fmt.Errorf("一次最多添加 200 张卡片")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	inputs := make([]LinkInput, 0, len(ids))
+	infos := make([]URLInfo, 0, len(ids))
+	for _, linkID := range ids {
+		rows, err := s.db.QueryContext(ctx, "SELECT "+linkColumnsL+" FROM links l JOIN groups g ON g.id=l.group_id JOIN group_members gm ON gm.group_id=("+sharedRootExpr+") WHERE l.id=? AND gm.user_id=? AND l.visibility IN('grouped','public') AND l.deleted_at='' AND g.deleted_at=''", linkID, userID)
+		if err != nil {
+			return nil, err
+		}
+		list, err := scanLinks(rows)
+		if err != nil {
+			return nil, err
+		}
+		if len(list) == 0 {
+			return nil, ErrNotFound
+		}
+		old := list[0]
+		input, info, err := s.prepareLink(ctx, userID, LinkInput{GroupID: targetGroup, Title: old.Title, URL: old.URL, AltURL: old.AltURL, Remark: old.Remark, Visibility: "private", IconSource: old.IconSource, IconKey: old.IconKey})
+		if err != nil {
+			return nil, err
+		}
+		inputs = append(inputs, input)
+		infos = append(infos, info)
+	}
+	created := make([]Link, 0, len(inputs))
+	err := s.withTx(ctx, func(tx *sql.Tx) error {
+		for i := range inputs {
+			link, err := s.insertLink(ctx, tx, userID, inputs[i], infos[i])
+			if err != nil {
+				return err
+			}
+			created = append(created, link)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return created, nil
 }
 
 // SaveSharedLink 收藏共享卡片：可见范围与列表、访问统计保持一致，子分组卡片同样允许收藏。
@@ -694,9 +825,9 @@ func (s *Store) PublicLinks(ctx context.Context) (PublicData, error) {
 	result.Settings, _ = s.siteSettings(ctx)
 	admin, err := scanUser(s.db.QueryRowContext(ctx, "SELECT "+userColumns+" FROM users WHERE role='admin' ORDER BY id LIMIT 1"))
 	if err == nil {
-		result.Preferences = PublicPreferences{Accent: preferenceString(admin.Preferences, "accent", "blue"), Radius: preferenceInt(admin.Preferences, "radius", 16), Background: preferenceString(admin.Preferences, "background", "")}
+		result.Preferences = PublicPreferences{Accent: preferenceString(admin.Preferences, "accent", "blue"), Radius: preferenceInt(admin.Preferences, "radius", 20), Background: preferenceString(admin.Preferences, "background", "")}
 	} else {
-		result.Preferences = PublicPreferences{Accent: "blue", Radius: 16}
+		result.Preferences = PublicPreferences{Accent: "blue", Radius: 20}
 	}
 	return result, nil
 }

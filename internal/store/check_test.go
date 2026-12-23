@@ -65,6 +65,33 @@ func TestCheckLinksStatusRules(t *testing.T) {
 			if link.CheckState != want {
 				t.Errorf("%s state=%s want=%s", path, link.CheckState, want)
 			}
+			if want == "ok" && link.LatencyMs < 0 {
+				t.Errorf("%s 延迟未记录：%d", path, link.LatencyMs)
+			}
+			if want != "ok" && link.LatencyMs != -1 {
+				t.Errorf("%s 失败延迟应为 -1，实际 %d", path, link.LatencyMs)
+			}
 		}
+	}
+
+	probed, err := ProbeLinks(ctx, s, user.ID, []int64{ids["/ok"], ids["/missing"]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(probed) != 2 {
+		t.Fatalf("probe len=%d", len(probed))
+	}
+	if probed[0].ID != ids["/ok"] || probed[0].CheckState != "ok" || probed[0].LatencyMs < 0 {
+		t.Fatalf("probe ok=%+v", probed[0])
+	}
+	if probed[1].ID != ids["/missing"] || probed[1].CheckState != "not_found" || probed[1].LatencyMs != -1 {
+		t.Fatalf("probe missing=%+v", probed[1])
+	}
+	other, err := s.CreateUser(ctx, "other", "Other", "password123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = ProbeLinks(ctx, s, other.ID, []int64{ids["/ok"]}); err != ErrNotFound {
+		t.Fatalf("越权探测错误=%v", err)
 	}
 }

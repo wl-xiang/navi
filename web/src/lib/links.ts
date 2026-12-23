@@ -1,7 +1,7 @@
 import type { Link } from '../types'
 
 // SearchableLink 是搜索与筛选需要的最小字段集合，公开页的精简卡片也能直接复用。
-export interface SearchableLink { title: string; url: string; alt_url?: string; remark: string; domain: string; shared?: boolean; check_state?: string; visibility?: string }
+export interface SearchableLink { title: string; url: string; alt_url?: string; remark: string; domain: string; shared?: boolean; favorite?: boolean; check_state?: string; visibility?: string }
 
 // extra 用来传入卡片所属分组名等关联信息；alt_url 同样参与搜索，避免备用地址被漏掉。
 export function matchesLink(link: SearchableLink, query: string, filter: string, extra = '') {
@@ -9,8 +9,18 @@ export function matchesLink(link: SearchableLink, query: string, filter: string,
   const haystack = `${link.title} ${link.url} ${link.alt_url || ''} ${link.remark} ${link.domain} ${extra}`.toLocaleLowerCase()
   if (keyword && !haystack.includes(keyword)) return false
   if (filter === 'all' || filter === 'shared') return filter === 'all' || !!link.shared
+  if (filter === 'favorite') return !!link.favorite
   if (filter === 'invalid') return link.check_state === 'not_found' || link.check_state === 'unreachable'
   return link.visibility === filter
+}
+// latencyTone 按延迟分档着色：≤100ms 快、≤300ms 中、>300ms 慢，失败单独一档。
+export type LatencyTone = 'fast' | 'medium' | 'slow' | 'failed'
+export function latencyTone(link: Pick<Link, 'check_state' | 'latency_ms'>): LatencyTone | null {
+  if (link.check_state === 'not_found' || link.check_state === 'unreachable') return 'failed'
+  if (link.check_state !== 'ok' || !Number.isFinite(link.latency_ms) || link.latency_ms < 0) return null
+  if (link.latency_ms <= 100) return 'fast'
+  if (link.latency_ms <= 300) return 'medium'
+  return 'slow'
 }
 // highlightSegments 把命中关键词的片段拆出来，供卡片标题用 <mark> 高亮。
 export function highlightSegments(text: string, query: string) {

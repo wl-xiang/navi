@@ -76,9 +76,10 @@ func (s *Store) LinksToCheck(ctx context.Context, userID int64) ([]Link, error) 
 	}
 	return scanLinks(rows)
 }
-func (s *Store) UpdateCheckState(ctx context.Context, linkID int64, state string) error {
+func (s *Store) UpdateCheckState(ctx context.Context, linkID int64, state string, latencyMs int) (string, error) {
+	now := Now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_, err := s.db.ExecContext(ctx, "UPDATE links SET check_state=?,checked_at=? WHERE id=?", state, Now(), linkID)
-	return err
+	_, err := s.db.ExecContext(ctx, "UPDATE links SET check_state=?,checked_at=?,latency_ms=? WHERE id=?", state, now, latencyMs, linkID)
+	return now, err
 }

@@ -3,7 +3,7 @@ package store
 type Preferences map[string]any
 
 func DefaultPreferences() Preferences {
-	return Preferences{"card_view": "detail", "accent": "blue", "collapsed_groups": []int64{}, "hidden_shared_groups": []int64{}, "background": "", "show_frequent": true, "show_recent": true, "dismiss_default_password": false, "radius": 16}
+	return Preferences{"card_view": "detail", "accent": "blue", "collapsed_groups": []int64{}, "hidden_shared_groups": []int64{}, "background": "", "show_frequent": true, "dismiss_default_password": false, "confirm_delete": true, "radius": 20}
 }
 
 type User struct {
@@ -86,10 +86,12 @@ type Link struct {
 	LastOpenedAt string `json:"last_opened_at"`
 	CheckState   string `json:"check_state"`
 	CheckedAt    string `json:"checked_at"`
+	LatencyMs    int    `json:"latency_ms"`
 	DeletedAt    string `json:"deleted_at,omitempty"`
 	SortKey      int64  `json:"sort_key"`
 	CreatedAt    string `json:"created_at"`
 	UpdatedAt    string `json:"updated_at"`
+	Favorite     bool   `json:"favorite"`
 	Shared       bool   `json:"shared,omitempty"`
 	GroupName    string `json:"group_name,omitempty"`
 	// FetchToken 是一次图标抓取的代号，仅用于服务端丢弃过期结果。

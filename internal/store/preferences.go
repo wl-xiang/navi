@@ -15,7 +15,7 @@ const (
 	MaxRadius = 24
 )
 
-var allowedCardViews = map[string]bool{"detail": true, "compact": true, "icon": true, "list": true}
+var allowedCardViews = map[string]bool{"detail": true, "compact": true, "list": true}
 
 var allowedAccents = map[string]bool{"blue": true, "violet": true, "green": true, "orange": true, "rose": true}
 
@@ -53,7 +53,7 @@ func NormalizePreferences(input map[string]any) (Preferences, error) {
 				return nil, fmt.Errorf("背景图无效")
 			}
 			result[key] = text
-		case "show_frequent", "show_recent", "dismiss_default_password":
+		case "show_frequent", "dismiss_default_password", "confirm_delete":
 			flag, ok := value.(bool)
 			if !ok {
 				return nil, fmt.Errorf("%s 无效", key)

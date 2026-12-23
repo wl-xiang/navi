@@ -268,11 +268,138 @@ func TestMigrationsAreRecordedByRunner(t *testing.T) {
 	if err = reopened.db.QueryRow("SELECT count(*) FROM schema_migrations").Scan(&count); err != nil {
 		t.Fatal(err)
 	}
-	if count != 3 {
+	if count != 5 {
 		t.Fatalf("迁移版本记录数=%d", count)
 	}
 	var token string
 	if err = reopened.db.QueryRow("SELECT fetch_token FROM links LIMIT 1").Scan(&token); err != nil {
 		t.Fatal(err)
+	}
+	var favorites int
+	if err = reopened.db.QueryRow("SELECT count(*) FROM link_favorites").Scan(&favorites); err != nil {
+		t.Fatalf("收藏表未创建：%v", err)
+	}
+}
+
+// TestFavoritesAndBatchSaveShared 收藏对自有卡片和共享卡片都生效，共享卡片可批量添加到自己的分组或未分组。
+func TestFavoritesAndBatchSaveShared(t *testing.T) {
+	ctx := context.Background()
+	s, ownerID := testStore(t)
+	member, err := s.CreateUser(ctx, "member", "成员", "member1234")
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent, err := s.CreateGroup(ctx, ownerID, "共享组", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	child, err := s.CreateGroup(ctx, ownerID, "子组", parent.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.ReplaceMembers(ctx, ownerID, parent.ID, []int64{member.ID}); err != nil {
+		t.Fatal(err)
+	}
+	first, _, err := s.CreateLink(ctx, ownerID, LinkInput{GroupID: parent.ID, Title: "共享一", URL: "https://first.example.com", Visibility: "grouped", IconSource: "letter"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, _, err := s.CreateLink(ctx, ownerID, LinkInput{GroupID: child.ID, Title: "共享二", URL: "https://second.example.com", Visibility: "public", IconSource: "letter"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	myGroup, err := s.CreateGroup(ctx, member.ID, "我的分组", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mine, _, err := s.CreateLink(ctx, member.ID, LinkInput{GroupID: myGroup.ID, Title: "自己的", URL: "https://mine.example.com", Visibility: "private", IconSource: "letter"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.SetFavorite(ctx, member.ID, mine.ID, true); err != nil {
+		t.Fatalf("收藏自己的卡片失败：%v", err)
+	}
+	if err = s.SetFavorite(ctx, member.ID, first.ID, true); err != nil {
+		t.Fatalf("收藏共享卡片失败：%v", err)
+	}
+	if err = s.SetFavorite(ctx, member.ID, second.ID, true); err != nil {
+		t.Fatalf("收藏子分组共享卡片失败：%v", err)
+	}
+	owned, err := s.Links(ctx, member.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range owned {
+		if item.ID == mine.ID && !item.Favorite {
+			t.Fatal("自己的卡片收藏标记丢失")
+		}
+		if item.ID != mine.ID && item.Favorite {
+			t.Fatal("其他卡片被误标为收藏")
+		}
+	}
+	shared, err := s.sharedLinks(ctx, member.ID, parent.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range shared {
+		if !item.Favorite {
+			t.Fatalf("共享卡片收藏标记丢失：%+v", item)
+		}
+	}
+	if err = s.SetFavorite(ctx, member.ID, first.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	updated, err := s.sharedLinks(ctx, member.ID, parent.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range updated {
+		if item.ID == first.ID && item.Favorite {
+			t.Fatal("取消收藏未生效")
+		}
+		if item.ID == second.ID && !item.Favorite {
+			t.Fatal("其他共享卡片收藏状态被误改")
+		}
+	}
+	// 收藏不存在的卡片应被拒绝。
+	if err = s.SetFavorite(ctx, member.ID, 999999, true); err == nil {
+		t.Fatal("收藏不存在的卡片未被拒绝")
+	}
+	// 批量添加到自己的普通分组。
+	created, err := s.SaveSharedLinks(ctx, member.ID, []int64{first.ID, second.ID, first.ID}, myGroup.ID)
+	if err != nil || len(created) != 2 {
+		t.Fatalf("批量添加失败：saved=%d err=%v", len(created), err)
+	}
+	// 批量添加到未分组栏目。
+	ungrouped, err := s.DefaultGroup(ctx, member.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	created, err = s.SaveSharedLinks(ctx, member.ID, []int64{first.ID}, ungrouped.ID)
+	if err != nil || len(created) != 1 {
+		t.Fatalf("添加到未分组失败：saved=%d err=%v", len(created), err)
+	}
+	copied, err := s.Links(ctx, member.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inGroup, inUngrouped := 0, 0
+	for _, item := range copied {
+		if item.UserID != member.ID {
+			t.Fatalf("复制卡片归属错误：%+v", item)
+		}
+		if item.GroupID == myGroup.ID && item.Visibility == "private" {
+			inGroup++
+		}
+		if item.GroupID == ungrouped.ID && item.Visibility == "private" {
+			inUngrouped++
+		}
+	}
+	if inGroup < 3 || inUngrouped != 1 {
+		t.Fatalf("批量添加结果错误：group=%d ungrouped=%d", inGroup, inUngrouped)
+	}
+	// 不能把共享卡片添加到不属于自己的分组。
+	if _, err = s.SaveSharedLinks(ctx, member.ID, []int64{first.ID}, parent.ID); err == nil {
+		t.Fatal("添加到他人分组未被拒绝")
 	}
 }

@@ -3,6 +3,7 @@ import { api } from '../../lib/api'
 import type { Group, Link, Visibility } from '../../types'
 import type { LinkForm } from '../links/LinkDialog'
 import { useUI } from '../theme/UIProvider'
+import type { GroupsResponse } from './useWorkspaceData'
 
 // useLinkActions 收敛所有卡片写操作，失败时以服务端数据为准重新拉取。
 export function useLinkActions(params: { links: Link[]; invalidate: () => void }) {
@@ -69,7 +70,33 @@ export function useLinkActions(params: { links: Link[]; invalidate: () => void }
   const saveShared = async (link: Link, groupID: number) => {
     await api.post(`/api/links/${link.id}/save`, { group_id: groupID })
     invalidate()
-    toast('已收藏一份到我的导航，默认为私有')
+    toast('已添加到我的导航，默认为私有')
+  }
+
+  // saveSharedBatch 把多选中的共享卡片一次复制到自己的分组或未分组。
+  const saveSharedBatch = async (ids: number[], groupID: number) => {
+    const result = await api.post<{ saved: number }>('/api/links/save-batch', { ids, group_id: groupID })
+    invalidate()
+    return result.saved
+  }
+
+  // toggleFavorite 同时覆盖自己的卡片和共享卡片：先乐观更新两处缓存，失败后再以服务端数据为准回滚。
+  const toggleFavorite = async (link: Link) => {
+    const favorite = !link.favorite
+    const previousLinks = queryClient.getQueryData<Link[]>(['links'])
+    const previousGroups = queryClient.getQueryData<GroupsResponse>(['groups'])
+    const mark = (items: Link[]) => items.map(item => (item.id === link.id ? { ...item, favorite } : item))
+    if (previousLinks) queryClient.setQueryData(['links'], mark(previousLinks))
+    if (previousGroups) queryClient.setQueryData(['groups'], { ...previousGroups, shared: previousGroups.shared.map(item => ({ ...item, links: mark(item.links) })) })
+    try {
+      await api.put(`/api/links/${link.id}/favorite`, { favorite })
+      invalidate()
+    } catch (error) {
+      if (previousLinks) queryClient.setQueryData(['links'], previousLinks)
+      if (previousGroups) queryClient.setQueryData(['groups'], previousGroups)
+      invalidate()
+      toast(error instanceof Error ? error.message : '收藏状态保存失败', 'error')
+    }
   }
 
   const batchUpdate = async (selected: Set<number>, patch: { group_id?: number; visibility?: Visibility }) => {
@@ -106,7 +133,23 @@ export function useLinkActions(params: { links: Link[]; invalidate: () => void }
     }
   }
 
-  return { saveLink, patchLink, deleteLink, saveShared, batchUpdate, batchDelete }
+  // probeLinks 同步测试选定卡片（自有或共享可见），并把状态与延迟写回两处缓存。
+  const probeLinks = async (ids: number[]) => {
+    const result = await api.post<{ links: Array<Pick<Link, 'id' | 'check_state' | 'checked_at' | 'latency_ms'>> }>('/api/links/probe', { ids })
+    const byID = new Map(result.links.map(item => [item.id, item]))
+    const patch = (items: Link[]) => items.map(item => {
+      const hit = byID.get(item.id)
+      return hit ? { ...item, check_state: hit.check_state, checked_at: hit.checked_at, latency_ms: hit.latency_ms } : item
+    })
+    const previousLinks = queryClient.getQueryData<Link[]>(['links'])
+    const previousGroups = queryClient.getQueryData<GroupsResponse>(['groups'])
+    if (previousLinks) queryClient.setQueryData(['links'], patch(previousLinks))
+    if (previousGroups) queryClient.setQueryData(['groups'], { ...previousGroups, shared: previousGroups.shared.map(item => ({ ...item, links: patch(item.links) })) })
+    invalidate()
+    return result.links
+  }
+
+  return { saveLink, patchLink, deleteLink, saveShared, saveSharedBatch, toggleFavorite, batchUpdate, batchDelete, probeLinks }
 }
 
 // useGroupActions 收敛分组写操作。
