@@ -1,7 +1,7 @@
-import { defaultPreferences, type Accent, type CardView, type Preferences } from '../types'
+import { accentOptions, defaultPreferences, type Accent, type CardView, type Preferences } from '../types'
 
 const cardViews: CardView[] = ['detail', 'compact', 'list']
-const accents: Accent[] = ['blue', 'violet', 'green', 'orange', 'rose']
+const accents: Accent[] = accentOptions.map(option => option.value)
 
 // normalizePreferences 是前端最后一道防线：服务端返回的偏好即使异常也不会让页面崩溃。
 export function normalizePreferences(raw: unknown): Preferences {

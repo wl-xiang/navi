@@ -5,6 +5,7 @@ import { CSS } from '@dnd-kit/utilities'
 import { Activity, Copy, ExternalLink, Eye, FolderInput, FolderPlus, Globe2, GripVertical, LoaderCircle, Lock, Menu, MoreHorizontal, Pencil, SquareArrowOutUpRight, Star, Trash2, TriangleAlert } from 'lucide-react'
 import type { CardView, Group, Link, Visibility } from '../../types'
 import { api } from '../../lib/api'
+import { letterIconStyle } from '../../lib/color'
 import { formatDate, highlightSegments, iconCharacter, latencyTone, letterColor } from '../../lib/links'
 import { useUI } from '../theme/UIProvider'
 import { Badge } from '../../components/ui'
@@ -15,7 +16,8 @@ type IconLink = Pick<Link, 'icon_source' | 'icon_key' | 'icon_url' | 'fetch_stat
 export function LinkIcon({ link }: { link: IconLink }) {
   const fromTitle = link.icon_source === 'title'
   const character = iconCharacter(link)
-  return <span className="site-icon">{link.icon_url ? <img src={link.icon_url} alt="" loading="lazy" draggable={false} /> : <span className={`letter-icon ${link.fetch_state === 'pending' ? 'fetching' : ''}`} style={{ '--letter-hue': letterColor(fromTitle ? link.title : link.domain) } as CSSProperties}>{character}</span>}</span>
+  const { accent } = useUI()
+  return <span className="site-icon">{link.icon_url ? <img src={link.icon_url} alt="" loading="lazy" draggable={false} /> : <span className={`letter-icon ${link.fetch_state === 'pending' ? 'fetching' : ''}`} style={letterIconStyle(letterColor(fromTitle ? link.title : link.domain), accent)}>{character}</span>}</span>
 }
 const visibilityName = { private: '私有', grouped: '分组可见', public: '公开' }
 const visibilityIcon = { private: Lock, grouped: Eye, public: Globe2 }

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Check, Flame, Image, Moon, Palette, SlidersHorizontal, Trash2 } from 'lucide-react'
 import { api } from '../../../lib/api'
 import { normalizePreferences } from '../../../lib/preferences'
-import type { Preferences, User } from '../../../types'
+import { accentOptions, type Preferences, type User } from '../../../types'
 import { Button, Input } from '../../../components/ui'
 import { Select } from '../../../components/dropdown'
 import { useUI } from '../../theme/UIProvider'
@@ -39,9 +39,9 @@ export function AppearancePanel({ user, onPreferences }: { user: User; onPrefere
       <div><h4><Moon size={17} />深色模式</h4><p>主题选择只保存在当前浏览器。</p></div>
       <Select value={theme} onValueChange={value => setTheme(value as typeof theme)} style={{ width: 150 }} options={[{ value: 'system', label: '跟随系统' }, { value: 'light', label: '浅色' }, { value: 'dark', label: '深色' }]} />
     </div>
-    <div className="setting-row">
-      <div><h4><Palette size={17} />主题色</h4><p>默认使用高饱和蓝色，也可切换紫、绿、橙或玫红。</p></div>
-      <div className="accent-options">{(['blue', 'violet', 'green', 'orange', 'rose'] as const).map(value => <button type="button" key={value} aria-label={value} data-color={value} className={`accent-dot ${accent === value ? 'active' : ''}`} onClick={async () => { setAccent(value); await onPreferences({ ...prefs, accent: value }) }}>{accent === value && <Check size={16} color="white" />}</button>)}</div>
+    <div className="setting-row accent-row">
+      <div><h4><Palette size={17} />主题色</h4><p>12 款高饱和主题色，按钮、背景光斑与图标统一跟随。</p></div>
+      <div className="accent-options">{accentOptions.map(({ value, label }) => <button type="button" key={value} aria-label={label} title={label} data-color={value} className={`accent-dot ${accent === value ? 'active' : ''}`} onClick={async () => { setAccent(value); await onPreferences({ ...prefs, accent: value }) }}>{accent === value && <Check size={16} color="white" />}</button>)}</div>
     </div>
     <div className="setting-row radius-setting">
       <div><h4><SlidersHorizontal size={17} />全局圆角</h4><p>拖动即可预览，应用后同步到账号偏好。</p></div>

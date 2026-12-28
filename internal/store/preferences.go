@@ -17,7 +17,10 @@ const (
 
 var allowedCardViews = map[string]bool{"detail": true, "compact": true, "list": true}
 
-var allowedAccents = map[string]bool{"blue": true, "violet": true, "green": true, "orange": true, "rose": true}
+var allowedAccents = map[string]bool{
+	"blue": true, "violet": true, "green": true, "orange": true, "rose": true,
+	"red": true, "pink": true, "lime": true, "teal": true, "cyan": true, "indigo": true, "magenta": true,
+}
 
 var allowedFileExtensions = map[string]bool{".png": true, ".jpg": true, ".jpeg": true, ".gif": true, ".webp": true, ".svg": true}
 

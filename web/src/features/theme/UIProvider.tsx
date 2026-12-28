@@ -24,7 +24,7 @@ export function UIProvider({ children }: { children: ReactNode }) {
       meta.content = dark ? '#14131d' : '#f7f7fb'
     }
     apply(); localStorage.setItem('navi-theme', theme)
-    const media = matchMedia('(prefers-color-scheme: dark)'); media.addEventListener('change', apply); return () => media.removeEventListener('change', apply)
+    const media = matchMedia('(prefers-color-scheme: dark)'); if (media.addEventListener) { media.addEventListener('change', apply); return () => media.removeEventListener('change', apply) } media.addListener(apply); return () => media.removeListener(apply)
   }, [theme])
   useEffect(() => { document.documentElement.dataset.accent = accent }, [accent])
   const setRadius = useCallback((value: number) => setRadiusState(normalizeRadius(value)), [])

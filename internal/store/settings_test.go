@@ -113,6 +113,13 @@ func TestUpdatePreferencesRejectsInvalidValues(t *testing.T) {
 			t.Fatalf("合法卡片显示方式 %s 被拒绝：%v %v", view, updated, updateErr)
 		}
 	}
+	// 全部 12 款高饱和主题色（含新增 7 款）都必须能写入并读回。
+	for _, accent := range []string{"blue", "violet", "green", "orange", "rose", "red", "pink", "lime", "teal", "cyan", "indigo", "magenta"} {
+		updated, updateErr := s.UpdatePreferences(ctx, admin.ID, map[string]any{"accent": accent})
+		if updateErr != nil || updated["accent"] != accent {
+			t.Fatalf("合法主题色 %s 被拒绝：%v %v", accent, updated, updateErr)
+		}
+	}
 	if updated, updateErr := s.UpdatePreferences(ctx, admin.ID, map[string]any{"confirm_delete": false}); updateErr != nil || updated["confirm_delete"] != false {
 		t.Fatalf("删除确认弹窗开关保存失败：%v %v", updated, updateErr)
 	}

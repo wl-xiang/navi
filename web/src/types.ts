@@ -1,6 +1,21 @@
 export type CardView = 'detail' | 'compact' | 'list'
 export type Visibility = 'private' | 'grouped' | 'public'
-export type Accent = 'blue' | 'violet' | 'green' | 'orange' | 'rose'
+export type Accent = 'blue' | 'violet' | 'green' | 'orange' | 'rose' | 'red' | 'pink' | 'lime' | 'teal' | 'cyan' | 'indigo' | 'magenta'
+// accentOptions 按色环顺序排列（玫红→红→橙→绿→青→蓝→紫→洋红），与设置面板圆点顺序一致。
+export const accentOptions: { value: Accent; label: string }[] = [
+  { value: 'rose', label: '玫红' },
+  { value: 'red', label: '正红' },
+  { value: 'orange', label: '橙色' },
+  { value: 'lime', label: '青柠绿' },
+  { value: 'green', label: '翠绿' },
+  { value: 'teal', label: '孔雀青' },
+  { value: 'cyan', label: '电光青' },
+  { value: 'blue', label: '高饱和蓝' },
+  { value: 'indigo', label: '靛蓝' },
+  { value: 'violet', label: '紫色' },
+  { value: 'magenta', label: '洋红' },
+  { value: 'pink', label: '霓虹粉' },
+]
 export interface Preferences { card_view: CardView; accent: Accent; collapsed_groups: number[]; hidden_shared_groups: number[]; background: string; show_frequent: boolean; dismiss_default_password: boolean; confirm_delete: boolean; radius: number }
 export interface User { id: number; username: string; display_name: string; role: 'admin' | 'user'; disabled: boolean; password_is_default: boolean; preferences: Preferences; created_at: string }
 // UserSummary 是服务端对外返回的最小用户信息。

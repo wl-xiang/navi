@@ -7,8 +7,8 @@
   --radius-dialog:var(--radius-lg); --radius-card:var(--radius); --radius-control:var(--radius-sm); --radius-in-card:var(--radius-xs); --radius-in-dialog:var(--radius-sm);
 }
 :root { --radius:20px; --radius-xs:calc(var(--radius)*.45); --radius-sm:calc(var(--radius)*.625); --radius-lg:calc(var(--radius)*1.25); --radius-xl:calc(var(--radius)*1.5); --header-control:40px; --background:oklch(0.98 .005 260); --foreground:oklch(.2 .02 270); --card:oklch(1 0 0/68%); --glass:oklch(1 0 0/74%); --popover:oklch(1 0 0/94%); --primary:oklch(.54 .235 258); --primary-foreground:oklch(.99 0 0); --secondary:oklch(.95 .01 260/75%); --muted:oklch(.95 .01 260/65%); --muted-foreground:oklch(.43 .02 270); --border:oklch(.6 .03 262/25%); --destructive:oklch(.55 .2 27); --destructive-foreground:oklch(.99 0 0); --blob-1:oklch(.85 .09 260/45%); --blob-2:oklch(.9 .07 150/40%); color-scheme:light; font-family:Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif; }
-.dark { --background:oklch(.15 .015 270); --foreground:oklch(.95 .005 270); --card:oklch(.24 .015 270/68%); --glass:oklch(.2 .015 270/80%); --popover:oklch(.22 .015 270/96%); --primary:oklch(.7 .18 258); --primary-foreground:oklch(.18 .04 262); --secondary:oklch(.3 .015 270/75%); --muted:oklch(.3 .015 270/65%); --muted-foreground:oklch(.76 .01 270); --border:oklch(.85 .02 270/16%); --destructive:oklch(.72 .17 25); --destructive-foreground:oklch(.18 .04 262); --blob-1:oklch(.45 .12 270/35%); --blob-2:oklch(.4 .09 170/30%); color-scheme:dark; }
-/* 强调色成对维护：浅色主按钮用白字、深色主按钮用深字，所有组合对比度 ≥ 5:1。
+.dark { --background:oklch(.15 .015 270); --foreground:oklch(.95 .005 270); --card:oklch(.24 .015 270/68%); --glass:oklch(.2 .015 270/80%); --popover:oklch(.22 .015 270/96%); --primary:oklch(.7 .18 258); --primary-foreground:oklch(.99 0 0); --secondary:oklch(.3 .015 270/75%); --muted:oklch(.3 .015 270/65%); --muted-foreground:oklch(.76 .01 270); --border:oklch(.85 .02 270/16%); --destructive:oklch(.72 .17 25); --destructive-foreground:oklch(.99 0 0); --blob-1:oklch(.45 .12 270/35%); --blob-2:oklch(.4 .09 170/30%); color-scheme:dark; }
+/* 主按钮与危险按钮在浅色/深色模式下统一使用白色前景文字。
    深色覆盖必须写 .dark[data-accent] 才能压过 :root[data-accent] 的优先级。 */
 :root[data-accent="violet"] { --primary:oklch(.53 .22 295); --blob-1:oklch(.85 .13 295/45%); --blob-2:oklch(.88 .09 330/40%) }
 :root[data-accent="green"] { --primary:oklch(.49 .15 155); --blob-1:oklch(.85 .12 155/45%); --blob-2:oklch(.9 .08 200/40%) }
@@ -18,6 +18,21 @@
 .dark[data-accent="green"] { --primary:oklch(.7 .15 155); --blob-1:oklch(.42 .11 155/35%); --blob-2:oklch(.4 .08 200/30%) }
 .dark[data-accent="orange"] { --primary:oklch(.72 .16 60); --blob-1:oklch(.46 .12 60/35%); --blob-2:oklch(.42 .09 90/30%) }
 .dark[data-accent="rose"] { --primary:oklch(.7 .17 10); --blob-1:oklch(.45 .12 10/35%); --blob-2:oklch(.4 .08 350/30%) }
+/* 新增 7 款高饱和主题色：全部位于 sRGB 色域内，浅色下白字对比度 ≥ 3.4:1。 */
+:root[data-accent="red"] { --primary:oklch(.55 .223 28); --blob-1:oklch(.85 .12 28/45%); --blob-2:oklch(.9 .09 55/40%) }
+:root[data-accent="pink"] { --primary:oklch(.57 .239 346); --blob-1:oklch(.85 .12 346/45%); --blob-2:oklch(.9 .09 315/40%) }
+:root[data-accent="lime"] { --primary:oklch(.59 .147 125); --blob-1:oklch(.85 .11 125/45%); --blob-2:oklch(.9 .09 165/40%) }
+:root[data-accent="teal"] { --primary:oklch(.55 .102 176); --blob-1:oklch(.85 .1 176/45%); --blob-2:oklch(.9 .08 210/40%) }
+:root[data-accent="cyan"] { --primary:oklch(.62 .11 218); --blob-1:oklch(.85 .1 218/45%); --blob-2:oklch(.9 .08 250/40%) }
+:root[data-accent="indigo"] { --primary:oklch(.49 .288 276); --blob-1:oklch(.85 .12 276/45%); --blob-2:oklch(.9 .09 315/40%) }
+:root[data-accent="magenta"] { --primary:oklch(.55 .251 328); --blob-1:oklch(.85 .12 328/45%); --blob-2:oklch(.9 .09 295/40%) }
+.dark[data-accent="red"] { --primary:oklch(.64 .243 28); --blob-1:oklch(.45 .12 28/35%); --blob-2:oklch(.4 .09 55/30%) }
+.dark[data-accent="pink"] { --primary:oklch(.65 .273 346); --blob-1:oklch(.45 .13 346/35%); --blob-2:oklch(.4 .09 315/30%) }
+.dark[data-accent="lime"] { --primary:oklch(.67 .167 125); --blob-1:oklch(.43 .1 125/35%); --blob-2:oklch(.4 .08 165/30%) }
+.dark[data-accent="teal"] { --primary:oklch(.64 .118 176); --blob-1:oklch(.42 .1 176/35%); --blob-2:oklch(.4 .08 210/30%) }
+.dark[data-accent="cyan"] { --primary:oklch(.69 .123 218); --blob-1:oklch(.43 .1 218/35%); --blob-2:oklch(.4 .08 250/30%) }
+.dark[data-accent="indigo"] { --primary:oklch(.64 .192 276); --blob-1:oklch(.45 .12 276/35%); --blob-2:oklch(.4 .09 315/30%) }
+.dark[data-accent="magenta"] { --primary:oklch(.66 .301 328); --blob-1:oklch(.45 .13 328/35%); --blob-2:oklch(.4 .09 295/30%) }
 * { box-sizing:border-box; } html { scroll-behavior:smooth; } body { margin:0; min-width:320px; min-height:100vh; background:var(--background); color:var(--foreground); } button,input,textarea,select { font:inherit; } button,a { -webkit-tap-highlight-color:transparent; } button { cursor:pointer; } button:disabled { cursor:not-allowed; opacity:.55; } a { color:inherit; } :focus-visible { outline:2px solid var(--primary); outline-offset:2px; }
 .page-background { position:fixed; inset:0; z-index:-2; background:var(--background); background-size:cover; background-position:center; } .page-background::after { content:""; position:absolute; inset:0; background:var(--background); opacity:.76; } .ambient { position:fixed; inset:0; z-index:-1; overflow:hidden; pointer-events:none; } .ambient::before,.ambient::after { content:""; position:absolute; width:55vw; height:55vw; border-radius:50%; filter:blur(70px); } .ambient::before { background:var(--blob-1); left:-12vw; top:-20vw; } .ambient::after { background:var(--blob-2); right:-15vw; bottom:-22vw; }
 .button { border:1px solid transparent; border-radius:var(--radius-sm); display:inline-flex; align-items:center; justify-content:center; gap:7px; font-weight:600; cursor:pointer; transition:background 150ms ease-out,color 150ms ease-out,transform 100ms ease-out,border-color 150ms ease-out; white-space:nowrap; } .button:active { transform:scale(.98); } .button-md { min-height:38px; padding:8px 14px; font-size:14px; } .button-sm { min-height:32px; padding:5px 10px; font-size:13px; } .button-icon { width:36px; height:36px; padding:0; } .button-primary { background:var(--primary); color:var(--primary-foreground); } .button-secondary { background:var(--secondary); color:var(--foreground); border-color:var(--border); } .button-ghost { background:transparent; color:var(--foreground); } .button-ghost:hover,.button-secondary:hover { background:var(--muted); } .button-danger { background:var(--destructive); color:var(--destructive-foreground); }
@@ -26,7 +41,7 @@
 .modal-overlay { position:fixed; inset:0; background:oklch(.1 .02 270/45%); z-index:50; animation:fade-in 200ms ease-out; } .modal { position:fixed; z-index:51; left:50%; top:50%; transform:translate(-50%,-50%); width:min(560px,calc(100vw - 28px)); max-height:min(88vh,900px); overflow-y:auto; overflow-x:hidden; padding:24px; border:1px solid var(--border); border-radius:var(--radius-lg); background:var(--glass); color:var(--foreground); box-shadow:0 24px 80px oklch(.1 .02 270/25%); animation:modal-in 200ms ease-out; } .modal-wide { width:min(860px,calc(100vw - 28px)); } .modal-heading { display:flex; align-items:flex-start; justify-content:space-between; margin-bottom:22px; } .modal-heading h2 { margin:0; font-size:20px; } .modal-heading p { margin:6px 0 0; color:var(--muted-foreground); font-size:14px; }
 @supports(backdrop-filter:blur(16px)) { .modal,.glass,.dropdown-content { backdrop-filter:blur(16px); } }
 /* 下拉系统：菜单、子菜单、选择器共用同一套浮层与条目样式 */
-.dropdown-content { z-index:95; min-width:190px; max-width:min(320px,calc(100vw - 20px)); max-height:min(72vh,460px); overflow-y:auto; overscroll-behavior:contain; padding:6px; border:1px solid var(--border); border-radius:var(--radius-sm); background:var(--popover); color:var(--foreground); box-shadow:0 16px 50px oklch(.1 .02 270/22%); animation:dropdown-in 150ms ease-out; }
+.dropdown-content { position:relative; z-index:95; min-width:190px; max-width:min(320px,calc(100vw - 20px)); max-height:min(72vh,460px); overflow-y:auto; overscroll-behavior:contain; padding:6px; border:1px solid var(--border); border-radius:var(--radius-sm); background:var(--popover); color:var(--foreground); box-shadow:0 16px 50px oklch(.1 .02 270/22%); animation:dropdown-in 150ms ease-out; }
 .dropdown-sub-content { min-width:180px; }
 .dropdown-select-content { display:flex; flex-direction:column; min-width:var(--radix-select-trigger-width,190px); max-height:min(60vh,380px); overflow:hidden; padding:0; }
 .dropdown-viewport { padding:6px; }
@@ -60,3 +75,29 @@
 @keyframes spin { to { transform:rotate(360deg) } } @keyframes fade-in { from { opacity:0 } } @keyframes modal-in { from { opacity:0; transform:translate(-50%,-50%) scale(.95) } } @keyframes toast-in { from { opacity:0; transform:translateY(12px) } }
 @media(max-width:640px) { .form-row { grid-template-columns:1fr; } .modal { padding:18px; max-height:92vh; } }
 @media(prefers-reduced-motion:reduce) { *,*::before,*::after { animation-duration:0ms!important; transition-duration:0ms!important; scroll-behavior:auto!important; } }
+
+/* Chrome 84–88 uses ::-webkit-file-upload-button; keep it a separate rule so
+   browsers that do not know ::file-selector-button never drop a shared rule. */
+.input[type="file"]::-webkit-file-upload-button { margin-right:10px; padding:5px 10px; border:1px solid var(--border); border-radius:var(--radius-input-file,max(calc(var(--radius-sm) * .5),calc(var(--radius-sm) - 6px))); background:var(--popover); color:var(--foreground); font-family:inherit; font-size:13px; font-weight:600; cursor:pointer; transition:border-color 150ms ease-out; }
+.input[type="file"]::-webkit-file-upload-button:hover { border-color:var(--primary); }
+
+/* Chrome <93 ignores accent-color: draw native-sized controls with the theme primary. */
+@supports not (accent-color: red) {
+  input[type="checkbox"] { appearance:none; -webkit-appearance:none; width:18px; height:18px; margin:0; border:1px solid var(--muted-foreground); border-radius:4px; background-color:var(--popover); box-shadow:none; display:inline-block; vertical-align:middle; cursor:pointer; background-position:center; background-repeat:no-repeat; background-size:14px 14px; }
+  input[type="checkbox"]:checked { background-color:var(--primary); border-color:var(--primary); background-image:url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none'%3E%3Cpath d='M3.8 8.2 6.7 11 12.2 5.2' stroke='white' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); }
+  input[type="range"] { appearance:none; -webkit-appearance:none; height:16px; background:transparent; border:0; cursor:pointer; }
+  input[type="range"]::-webkit-slider-runnable-track { height:4px; border-radius:999px; background:linear-gradient(to right, var(--primary) 0%, var(--primary) var(--range-progress, 50%), var(--border) var(--range-progress, 50%), var(--border) 100%); }
+  input[type="range"]::-webkit-slider-thumb { appearance:none; -webkit-appearance:none; width:14px; height:14px; margin-top:-5px; border-radius:50%; background:var(--primary); border:0; box-shadow:0 1px 3px rgba(0,0,0,.25); }
+}
+
+/* Chrome 84 UA draws a 1px auto outline on every :focus (modern UA scopes it to
+   :focus-visible). Only when our legacy focus polyfill is active, suppress that
+   native outline except on elements mirrored via .navi-focus-visible. */
+html[data-legacy-focus-bound] :focus:not(.navi-focus-visible) { outline: none; }
+
+/* Chrome <121 ignores scrollbar-width:thin; emulate its footprint only there. */
+@supports not (scrollbar-width: thin) {
+  .group-nav::-webkit-scrollbar, .group-sidebar::-webkit-scrollbar { width:8px; height:8px; }
+  .group-nav::-webkit-scrollbar-thumb, .group-sidebar::-webkit-scrollbar-thumb { background:var(--border); border-radius:999px; }
+  .group-nav::-webkit-scrollbar-track, .group-sidebar::-webkit-scrollbar-track { background:transparent; }
+}

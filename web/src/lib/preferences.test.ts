@@ -20,6 +20,9 @@ describe('normalizePreferences', () => {
   })
 
   it('keeps valid values untouched', () => {
+    for (const value of ['blue', 'violet', 'green', 'orange', 'rose', 'red', 'pink', 'lime', 'teal', 'cyan', 'indigo', 'magenta']) {
+      expect(normalizePreferences({ accent: value }).accent).toBe(value)
+    }
     const prefs = normalizePreferences({ card_view: 'compact', accent: 'rose', background: 'a.png', radius: 20, hidden_shared_groups: [4, 5], confirm_delete: false })
     expect(prefs.card_view).toBe('compact')
     expect(prefs.accent).toBe('rose')
