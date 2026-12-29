@@ -1,4 +1,4 @@
-import { useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
+import { useCallback, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useSortable } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
@@ -7,6 +7,7 @@ import type { CardView, Group, Link, Visibility } from '../../types'
 import { api } from '../../lib/api'
 import { letterIconStyle } from '../../lib/color'
 import { formatDate, highlightSegments, iconCharacter, latencyTone, letterColor } from '../../lib/links'
+import { cardActionsLayout, type CardActionsLayout } from '../../lib/card-actions-layout'
 import { useUI } from '../theme/UIProvider'
 import { Badge } from '../../components/ui'
 import { Dropdown, DropdownContent, DropdownItem, DropdownRadioGroup, DropdownRadioItem, DropdownSeparator, DropdownSub, DropdownSubContent, DropdownSubTrigger, DropdownTrigger } from '../../components/dropdown'
@@ -27,7 +28,29 @@ export function LinkCard({ link, view, groups, query = '', shared, selected, sel
   const { toast } = useUI()
   const [point, setPoint] = useState<{ x: number; y: number } | null>(null)
   const [contextOpen, setContextOpen] = useState(false)
+  const [actionsLayout, setActionsLayout] = useState<CardActionsLayout>(() => cardActionsLayout(400, link.click_count))
   const pressTimer = useRef<number>(0)
+  const cardRef = useRef<HTMLElement | null>(null)
+  // 合并 dnd-kit 的节点引用与本组件的宽度测量引用；排序卡片传入的是稳定 setNodeRef。
+  const setCardRef = useCallback((node: HTMLElement | null) => { cardRef.current = node; dragRef?.(node) }, [dragRef])
+  useLayoutEffect(() => {
+    const card = cardRef.current
+    if (!card) return
+    const update = () => {
+      // offsetWidth 取布局宽度，不受入场动画 scale(.9) 和拖拽 transform 影响。
+      const width = card.offsetWidth
+      if (!width) return
+      setActionsLayout(prev => {
+        const next = cardActionsLayout(width, link.click_count)
+        return prev.density === next.density && prev.countMode === next.countMode && prev.buttons === next.buttons ? prev : next
+      })
+    }
+    update()
+    if (typeof ResizeObserver === 'undefined') { window.addEventListener('resize', update); return () => window.removeEventListener('resize', update) }
+    const observer = new ResizeObserver(update)
+    observer.observe(card)
+    return () => observer.disconnect()
+  }, [link.click_count])
   const recordVisit = () => { if (!overlay) void api.post(`/api/links/${link.id}/visit`).catch(() => undefined) }
   const open = (url = link.url) => { window.open(url, '_blank', 'noopener,noreferrer'); recordVisit() }
   const copy = async () => { try { await navigator.clipboard.writeText(link.url); toast('已复制完整网址') } catch { toast('复制失败，请手动复制', 'error') } }
@@ -71,9 +94,9 @@ export function LinkCard({ link, view, groups, query = '', shared, selected, sel
   </>
   const favoriteButton = <button type="button" className={`icon-button favorite-button action-favorite ${link.favorite ? 'active' : ''}`} aria-label={link.favorite ? `取消收藏 ${link.title}` : `收藏 ${link.title}`} aria-pressed={!!link.favorite} title={link.favorite ? '取消收藏' : '收藏'} onClick={onToggleFavorite}><Star size={16} fill={link.favorite ? 'currentColor' : 'none'} /></button>
   // 简洁视图右侧只常驻拖动、编辑（共享卡片为添加到我的分组）和汉堡菜单，其余操作收进菜单。
-  const actions = <div className="card-actions">{dragButton}{testButton}{favoriteButton}{shared ? <Dropdown><DropdownTrigger asChild><button type="button" className="icon-button action-primary" aria-label="添加到我的分组" title="添加到我的分组"><FolderPlus size={16} /></button></DropdownTrigger><DropdownContent align="end">{menuItems}</DropdownContent></Dropdown> : <button type="button" className="icon-button action-primary" aria-label="编辑" title="编辑" onClick={onEdit}><Pencil size={16} /></button>}<button type="button" className="icon-button action-copy" aria-label="复制网址" onClick={() => void copy()}><Copy size={16} /></button>{!shared && <button type="button" className="icon-button action-delete" aria-label="删除" onClick={() => onDelete()}><Trash2 size={16} /></button>}<span className="spacer" />{link.click_count > 0 && <small>{link.click_count} 次打开</small>}<Dropdown><DropdownTrigger asChild><button type="button" className="icon-button action-more" aria-label={`更多操作：${link.title}`} title="更多操作">{view === 'compact' ? <Menu size={16} /> : <MoreHorizontal size={16} />}</button></DropdownTrigger><DropdownContent align="end">{menuItems}</DropdownContent></Dropdown></div>
+  const actions = <div className="card-actions">{dragButton}{testButton}{favoriteButton}{shared ? <Dropdown><DropdownTrigger asChild><button type="button" className="icon-button action-primary" aria-label="添加到我的分组" title="添加到我的分组"><FolderPlus size={16} /></button></DropdownTrigger><DropdownContent align="end">{menuItems}</DropdownContent></Dropdown> : <button type="button" className="icon-button action-primary" aria-label="编辑" title="编辑" onClick={onEdit}><Pencil size={16} /></button>}<button type="button" className="icon-button action-copy" aria-label="复制网址" onClick={() => void copy()}><Copy size={16} /></button>{!shared && <button type="button" className="icon-button action-delete" aria-label="删除" onClick={() => onDelete()}><Trash2 size={16} /></button>}<span className="spacer" />{link.click_count > 0 && <small className="open-count" title={`已打开 ${link.click_count} 次`} aria-label={`已打开 ${link.click_count} 次`}><span className="open-count-num">{link.click_count}</span><span className="open-count-label" aria-hidden="true">次打开</span></small>}<Dropdown><DropdownTrigger asChild><button type="button" className="icon-button action-more" aria-label={`更多操作：${link.title}`} title="更多操作">{view === 'compact' ? <Menu size={16} /> : <MoreHorizontal size={16} />}</button></DropdownTrigger><DropdownContent align="end">{menuItems}</DropdownContent></Dropdown></div>
   const tooltip = view === 'list' ? `${link.url}${link.remark ? `\n${link.remark}` : ''}` : undefined
-  return <article ref={dragRef} style={style} className={`link-card ${view} ${link.favorite ? 'favorited' : ''} ${selected ? 'selected' : ''} ${draggable ? 'draggable' : ''} ${isDragging ? 'dragging' : ''} ${overlay ? 'drag-overlay-card' : ''}`} data-link-id={link.id} onContextMenu={context} onTouchStart={event => { if ((event.target as HTMLElement).closest('.drag-handle')) return; pressTimer.current = window.setTimeout(longPress, 600) }} onTouchEnd={() => clearTimeout(pressTimer.current)} onTouchMove={() => clearTimeout(pressTimer.current)}>
+  return <article ref={setCardRef} style={style} data-action-density={actionsLayout.density} data-count-mode={actionsLayout.countMode} data-action-buttons={actionsLayout.buttons} className={`link-card ${view} ${link.favorite ? 'favorited' : ''} ${selected ? 'selected' : ''} ${draggable ? 'draggable' : ''} ${isDragging ? 'dragging' : ''} ${overlay ? 'drag-overlay-card' : ''}`} data-link-id={link.id} onContextMenu={context} onTouchStart={event => { if ((event.target as HTMLElement).closest('.drag-handle')) return; pressTimer.current = window.setTimeout(longPress, 600) }} onTouchEnd={() => clearTimeout(pressTimer.current)} onTouchMove={() => clearTimeout(pressTimer.current)}>
     {selectionMode && <input className="selection-check" type="checkbox" checked={selected} onChange={onSelect} aria-label={`选择 ${link.title}`} onClick={event => event.stopPropagation()} />}
     <a className="card-main" href={overlay ? undefined : link.url} target="_blank" rel="noopener noreferrer" onClick={mainClick} onAuxClick={mainAuxClick} title={tooltip} role={selectionMode ? 'checkbox' : undefined} aria-checked={selectionMode ? !!selected : undefined}>
       {view === 'detail' && <>
